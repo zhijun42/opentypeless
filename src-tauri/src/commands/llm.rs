@@ -1,4 +1,4 @@
-use crate::credentials::{resolve_config_secret, SystemCredentialVault};
+use crate::credentials::{dashscope_environment_secret, resolve_llm_secret, SystemCredentialVault};
 use crate::SessionTokenStore;
 use crate::{api_base_url, with_desktop_client_version};
 
@@ -108,7 +108,7 @@ pub async fn test_llm_connection<R: tauri::Runtime>(
         return Ok(has_managed_cloud_access(&body));
     }
 
-    let api_key = resolve_config_secret(&api_key, "llm", &provider, &SystemCredentialVault)
+    let api_key = resolve_llm_secret(&api_key, &provider, &base_url, &SystemCredentialVault)
         .map_err(|e| e.to_string())?;
 
     if base_url.is_empty() || !crate::llm::has_usable_provider_credentials(&provider, &api_key) {
@@ -143,7 +143,7 @@ pub async fn test_llm_connection<R: tauri::Runtime>(
         .map_err(crate::error::request_error_message)?;
 
     if !resp.status().is_success() {
-        return Ok(false);
+        return Err(benchmark_error_message(resp, &api_key).await);
     }
     validate_model_probe_response(resp).await?;
     Ok(true)
@@ -202,6 +202,8 @@ pub async fn fetch_llm_models<R: tauri::Runtime>(
     if base_url.is_empty() {
         return Ok(vec![]);
     }
+    let api_key =
+        dashscope_environment_secret("llm", &provider, Some(&base_url)).unwrap_or(api_key);
     if !crate::llm::has_usable_provider_credentials(&provider, &api_key) {
         return Ok(vec![]);
     }
@@ -290,7 +292,7 @@ mod tests {
             .split("if provider == \"cloud\" {")
             .nth(1)
             .unwrap()
-            .split("let api_key = resolve_config_secret(")
+            .split("let api_key = resolve_llm_secret(")
             .next()
             .unwrap();
         let validation = cloud.find("validate_model_probe_response(resp).await?;");
@@ -1002,7 +1004,7 @@ pub async fn bench_llm_connection<R: tauri::Runtime>(
         return Ok(elapsed);
     }
 
-    let api_key = resolve_config_secret(&api_key, "llm", &provider, &SystemCredentialVault)
+    let api_key = resolve_llm_secret(&api_key, &provider, &base_url, &SystemCredentialVault)
         .map_err(|e| e.to_string())?;
 
     if base_url.is_empty() || !crate::llm::has_usable_provider_credentials(&provider, &api_key) {

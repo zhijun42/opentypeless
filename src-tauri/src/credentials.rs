@@ -9,6 +9,7 @@ const API_KEY_ACCOUNT_SUFFIX: &str = "api_key";
 const STORED_CREDENTIAL_VERSION: u8 = 1;
 const CLOUD_SESSION_NAMESPACE: &str = "session";
 const CLOUD_SESSION_PROVIDER: &str = "cloud";
+const DASHSCOPE_API_KEY: &str = "DASHSCOPE_API_KEY";
 
 pub trait CredentialVault {
     fn set_secret(&self, namespace: &str, provider: &str, secret: &str) -> Result<()>;
@@ -339,12 +340,41 @@ pub fn migrate_legacy_config_secrets<V: CredentialVault + CredentialSecretReader
     })
 }
 
+fn uses_dashscope_environment_credential(
+    namespace: &str,
+    provider: &str,
+    base_url: Option<&str>,
+) -> bool {
+    match (namespace, provider) {
+        ("stt", crate::stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER) => true,
+        ("llm", "qwen") => base_url.is_some_and(crate::llm::protocol::is_dashscope_endpoint),
+        _ => false,
+    }
+}
+
+pub(crate) fn dashscope_environment_secret(
+    namespace: &str,
+    provider: &str,
+    base_url: Option<&str>,
+) -> Option<String> {
+    if !uses_dashscope_environment_credential(namespace, provider, base_url) {
+        return None;
+    }
+    std::env::var(DASHSCOPE_API_KEY)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| value.trim().to_string())
+}
+
 pub fn resolve_config_secret<V: CredentialSecretReader>(
     legacy_secret: &str,
     namespace: &str,
     provider: &str,
     vault: &V,
 ) -> Result<String> {
+    if let Some(secret) = dashscope_environment_secret(namespace, provider, None) {
+        return Ok(secret);
+    }
     if !legacy_secret.trim().is_empty() {
         return Ok(legacy_secret.to_string());
     }
@@ -360,6 +390,18 @@ pub fn resolve_config_secret<V: CredentialSecretReader>(
     Ok(stored
         .filter(|secret| !secret.trim().is_empty())
         .unwrap_or_default())
+}
+
+pub(crate) fn resolve_llm_secret<V: CredentialSecretReader>(
+    api_key: &str,
+    provider: &str,
+    base_url: &str,
+    vault: &V,
+) -> Result<String> {
+    if let Some(secret) = dashscope_environment_secret("llm", provider, Some(base_url)) {
+        return Ok(secret);
+    }
+    resolve_config_secret(api_key, "llm", provider, vault)
 }
 
 pub fn stt_credential_provider(config: &AppConfig) -> &str {
@@ -391,7 +433,12 @@ pub fn resolve_llm_config_secret<V: CredentialSecretReader>(
     config: &AppConfig,
     vault: &V,
 ) -> Result<String> {
-    resolve_config_secret(&config.llm_api_key, "llm", &config.llm_provider, vault)
+    resolve_llm_secret(
+        &config.llm_api_key,
+        &config.llm_provider,
+        &config.llm_base_url,
+        vault,
+    )
 }
 
 #[cfg(test)]
@@ -399,6 +446,42 @@ mod tests {
     use super::*;
     use anyhow::anyhow;
     use std::sync::Mutex;
+
+    #[test]
+    fn dashscope_environment_key_is_scoped_to_the_official_providers() {
+        assert!(uses_dashscope_environment_credential(
+            "stt",
+            "aliyun-qwen3-asr",
+            None
+        ));
+        assert!(uses_dashscope_environment_credential(
+            "llm",
+            "qwen",
+            Some("https://dashscope.aliyuncs.com/compatible-mode/v1")
+        ));
+        for url in [
+            "http://dashscope.aliyuncs.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com.example.org/v1",
+            "https://example.org/v1",
+        ] {
+            assert!(!uses_dashscope_environment_credential(
+                "llm",
+                "qwen",
+                Some(url)
+            ));
+        }
+        assert!(!uses_dashscope_environment_credential(
+            "llm",
+            "openai",
+            Some("https://dashscope.aliyuncs.com/compatible-mode/v1")
+        ));
+        assert!(!uses_dashscope_environment_credential(
+            "stt",
+            "custom-whisper",
+            None
+        ));
+        assert!(!uses_dashscope_environment_credential("llm", "qwen", None));
+    }
 
     #[derive(Default)]
     struct MemoryVault {

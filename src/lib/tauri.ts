@@ -372,6 +372,14 @@ export async function getCredentialStatus(
   return invoke('get_credential_status', { namespace, provider })
 }
 
+export async function hasDashScopeEnvironmentCredential(
+  namespace: 'stt' | 'llm',
+  provider: string,
+  baseUrl?: string,
+): Promise<boolean> {
+  return invoke('has_dashscope_environment_credential', { namespace, provider, baseUrl })
+}
+
 export async function readCredential(
   namespace: 'stt' | 'llm',
   provider: string,

@@ -17,6 +17,7 @@ import { Select } from '../shared/Select'
 import { ProviderLogo } from '../shared/ProviderLogo'
 import { ModelInput } from '../shared/ModelInput'
 import { useProviderCredential } from '../../hooks/useProviderCredential'
+import { useDashScopeEnvironmentCredential } from '../../hooks/useDashScopeEnvironmentCredential'
 import { credentialErrorDetails } from '../../lib/credentialErrorDetails'
 import { providerErrorMessage } from '../../lib/providerErrorMessage'
 import { Toggle } from './shared/Toggle'
@@ -157,6 +158,14 @@ export function LlmPane({
     },
     [setLlmTestStatus],
   )
+  const credentialEnabled =
+    section === 'connection' && !browserPreview && !isCloud && requiresApiKey
+  const usesEnvironmentKey = useDashScopeEnvironmentCredential(
+    'llm',
+    config.llm_provider,
+    credentialEnabled,
+    config.llm_base_url,
+  )
   const {
     value: llmApiKey,
     error: credentialErrorMessage,
@@ -166,8 +175,9 @@ export function LlmPane({
     'llm',
     config.llm_provider,
     config.llm_api_key,
-    section === 'connection' && !browserPreview && !isCloud && requiresApiKey,
+    credentialEnabled && usesEnvironmentKey === false,
   )
+  const hasApiKey = usesEnvironmentKey === true || Boolean(llmApiKey.trim())
   const [mappingCandidate, setMappingCandidate] = useState<MappingCandidateView | null>(null)
   const [appMappings, setAppMappings] = useState<CustomAppMappingView[]>([])
   const [appStyleMenuOpen, setAppStyleMenuOpen] = useState(false)
@@ -249,7 +259,11 @@ export function LlmPane({
 
   const doFetchModels = useCallback(
     async (apiKey: string, provider: string, baseUrl: string) => {
-      if (!baseUrl.trim() || (llmProviderRequiresApiKey(provider) && !apiKey.trim())) return
+      if (
+        !baseUrl.trim() ||
+        (llmProviderRequiresApiKey(provider) && !apiKey.trim() && !usesEnvironmentKey)
+      )
+        return
       if (pendingModelRequest.current !== null) return
       const stateBeforeRequest = useAppStore.getState()
       if (
@@ -283,13 +297,13 @@ export function LlmPane({
         if (requestId === modelRequestId.current) setFetchingModels(false)
       }
     },
-    [setModels, config.llm_api_key],
+    [setModels, config.llm_api_key, usesEnvironmentKey],
   )
 
   // Auto-fetch when API key or base URL changes (debounced); skips if models already cached
   useEffect(() => {
     if (isCloud || section !== 'connection' || browserPreview) return
-    if ((requiresApiKey && !llmApiKey.trim()) || !config.llm_base_url.trim()) return
+    if ((requiresApiKey && !hasApiKey) || !config.llm_base_url.trim()) return
     if (models.length > 0) return
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(() => {
@@ -305,6 +319,7 @@ export function LlmPane({
     config.llm_base_url,
     config.llm_provider,
     doFetchModels,
+    hasApiKey,
     isCloud,
     llmApiKey,
     models.length,
@@ -324,8 +339,7 @@ export function LlmPane({
       )
     }
     if (!isCurrentConfig()) return
-    if (testPending.current || !config.llm_base_url.trim() || (requiresApiKey && !llmApiKey.trim()))
-      return
+    if (testPending.current || !config.llm_base_url.trim() || (requiresApiKey && !hasApiKey)) return
     const requestId = ++testRequestId.current
     testPending.current = true
     setLlmTestStatus('testing')
@@ -472,9 +486,7 @@ export function LlmPane({
 
           {!isCloud && requiresApiKey && (
             <SettingsRow title={t('settings.apiKey')} description={t('modelsPage.apiKeyDesc')}>
-              <SettingsControlGroup
-                action={testButton(!llmApiKey.trim() || !config.llm_base_url.trim())}
-              >
+              <SettingsControlGroup action={testButton(!hasApiKey || !config.llm_base_url.trim())}>
                 <input
                   type="password"
                   aria-label={t('settings.apiKey')}
@@ -484,7 +496,8 @@ export function LlmPane({
                     resetTest()
                   }}
                   onBlur={() => void flushCredential()}
-                  placeholder={t('settings.enterApiKey')}
+                  readOnly={usesEnvironmentKey !== false}
+                  placeholder={usesEnvironmentKey ? 'DASHSCOPE_API_KEY' : t('settings.enterApiKey')}
                   className="field-control"
                 />
               </SettingsControlGroup>
@@ -513,7 +526,7 @@ export function LlmPane({
                     disabled={
                       fetchingModels ||
                       !config.llm_base_url.trim() ||
-                      (requiresApiKey && !llmApiKey.trim())
+                      (requiresApiKey && !hasApiKey)
                     }
                     className="btn-outline grid h-10 w-10 shrink-0 cursor-pointer place-items-center text-text-secondary disabled:cursor-not-allowed disabled:opacity-40"
                     title={t('settings.fetchModels')}

@@ -217,6 +217,75 @@ describe('Onboarding cloud navigation', () => {
   )
 
   it.each([
+    {
+      step: 3,
+      settings: {
+        stt_provider: 'aliyun-qwen3-asr',
+        stt_api_key: 'synthetic-stt-key',
+        stt_aliyun_qwen_region: 'international',
+      },
+      persisted: { stt_api_key: '' },
+      advances: true,
+    },
+    {
+      step: 3,
+      settings: {
+        stt_provider: 'aliyun-qwen3-asr',
+        stt_api_key: 'synthetic-stt-key',
+        stt_aliyun_qwen_region: 'international',
+      },
+      persisted: { stt_api_key: '', stt_aliyun_qwen_region: 'china-mainland' },
+      advances: false,
+    },
+    {
+      step: 4,
+      settings: {
+        llm_provider: 'openai',
+        llm_api_key: 'synthetic-llm-key',
+        llm_base_url: 'https://api.openai.com/v1',
+        llm_model: 'synthetic-model',
+      },
+      persisted: { llm_api_key: '' },
+      advances: true,
+    },
+  ])(
+    'advances=$advances from step $step when saving clears its verified API key from the form',
+    async ({ step, settings, persisted, advances }) => {
+      let finishSave: (config: unknown) => void = () => {}
+      vi.mocked(saveOnboardingConfig).mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishSave = resolve
+        }) as never,
+      )
+      mockStore.onboardingStep = step
+      mockStore.onboardingMode = 'byok'
+      mockStore.configCommit = { revision: 1 }
+      mockStore.sttTestStatus = 'success'
+      mockStore.llmTestStatus = 'success'
+      const submitted = { polish_enabled: true, ...settings }
+      mockStore.config = submitted
+
+      const { rerender } = render(<Onboarding />)
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+      expect(saveOnboardingConfig).toHaveBeenCalledWith(submitted)
+
+      const saved = { ...submitted, ...persisted }
+      mockStore.config = saved
+      mockStore.configCommit = { revision: 2 }
+      mockStore.sttTestStatus = 'idle'
+      mockStore.llmTestStatus = 'idle'
+      rerender(<Onboarding />)
+      await act(async () => finishSave(saved))
+
+      if (advances) {
+        expect(mockStore.setOnboardingStep).toHaveBeenCalledWith(step + 1)
+      } else {
+        expect(mockStore.setOnboardingStep).not.toHaveBeenCalled()
+      }
+    },
+  )
+
+  it.each([
     { step: 2, mode: null },
     { step: 3, mode: 'byok' },
     { step: 4, mode: 'byok' },

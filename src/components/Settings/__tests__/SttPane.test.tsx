@@ -341,6 +341,7 @@ describe('SttPane', () => {
 
     // Clear all mock function calls
     vi.clearAllMocks()
+    vi.mocked(tauri.hasDashScopeEnvironmentCredential).mockResolvedValue(false)
     vi.mocked(tauri.readCredential).mockResolvedValue(null)
     vi.mocked(tauri.setCredential).mockResolvedValue(undefined)
     vi.mocked(tauri.getSttRecordingCapability).mockResolvedValue({
@@ -446,7 +447,9 @@ describe('SttPane', () => {
       vi.mocked(tauri.benchSttConnection).mockResolvedValueOnce(120)
 
       render(<SttPane />)
-      fireEvent.click(screen.getAllByRole('button', { name: /test/i })[0])
+      const button = screen.getAllByRole('button', { name: /test/i })[0]
+      await waitFor(() => expect(button).toBeEnabled())
+      fireEvent.click(button)
 
       await waitFor(() => {
         expect(tauri.benchSttConnection).toHaveBeenCalledWith(
@@ -458,6 +461,31 @@ describe('SttPane', () => {
           'international',
         )
       })
+    })
+
+    it('tests Aliyun with the environment key without reading the vault', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = ''
+      vi.mocked(tauri.hasDashScopeEnvironmentCredential).mockResolvedValue(true)
+      vi.mocked(tauri.benchSttConnection).mockResolvedValueOnce(120)
+
+      render(<SttPane />)
+      const input = await screen.findByPlaceholderText('DASHSCOPE_API_KEY')
+      expect(input).toHaveAttribute('readonly')
+      expect(input).toHaveValue('')
+      fireEvent.click(screen.getAllByRole('button', { name: /test/i })[0])
+
+      await waitFor(() =>
+        expect(tauri.benchSttConnection).toHaveBeenCalledWith(
+          '',
+          'aliyun-qwen3-asr',
+          undefined,
+          undefined,
+          undefined,
+          'china-mainland',
+        ),
+      )
+      expect(tauri.readCredential).not.toHaveBeenCalled()
     })
 
     it('shows Apple Speech as a built-in local provider on macOS only', () => {

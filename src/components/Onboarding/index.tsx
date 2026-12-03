@@ -20,6 +20,40 @@ import { valuesEqual } from '../../lib/configValuesEqual'
 
 const TOTAL_STEPS = 8
 
+const STT_CONNECTION_FIELDS = [
+  'stt_provider',
+  'stt_custom_base_url',
+  'stt_custom_model',
+  'stt_aliyun_qwen_region',
+  'stt_volcengine_resource_id',
+] as const satisfies readonly (keyof AppConfig)[]
+const LLM_CONNECTION_FIELDS = [
+  'llm_provider',
+  'llm_base_url',
+  'llm_model',
+] as const satisfies readonly (keyof AppConfig)[]
+
+function connectionRemainsVerified(step: 3 | 4, draft: AppConfig, saved: AppConfig) {
+  const { sttTestStatus, llmTestStatus } = useAppStore.getState()
+  const status = step === 3 ? sttTestStatus : llmTestStatus
+  const fields = step === 3 ? STT_CONNECTION_FIELDS : LLM_CONNECTION_FIELDS
+  if (fields.some((field) => draft[field] !== saved[field])) return false
+
+  const credentialField =
+    step === 4
+      ? 'llm_api_key'
+      : draft.stt_provider === 'custom-whisper'
+        ? 'stt_custom_api_key'
+        : 'stt_api_key'
+  const draftKey = draft[credentialField]
+  const savedKey = saved[credentialField]
+  // The save receipt omits the key after the vault write, which can reset the test status.
+  const keyMovedToVault = Boolean(draftKey?.trim()) && savedKey === ''
+  return status === 'success'
+    ? draftKey === savedKey || keyMovedToVault
+    : status === 'idle' && keyMovedToVault
+}
+
 export function Onboarding() {
   const { t } = useTranslation()
   const [saveFailed, setSaveFailed] = useState(false)
@@ -138,13 +172,18 @@ export function Onboarding() {
         return
       }
 
+      let saved: AppConfig
       try {
-        await saveConfig(config)
+        saved = await saveConfig(config)
       } catch {
         return
       }
 
-      if (!currentCanNext.current) return
+      if (step === 3 || (step === 4 && config.polish_enabled)) {
+        if (!connectionRemainsVerified(step, config, saved)) return
+      } else if (!currentCanNext.current) {
+        return
+      }
       setStep(step === 3 && !config.polish_enabled ? 5 : step + 1)
     } else {
       try {

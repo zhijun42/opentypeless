@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SttSetupStep } from '../SttSetupStep'
 import { selectOptions } from '../../shared/__tests__/selectTestUtils'
-import { testSttConnection } from '../../../lib/tauri'
+import { getCredentialStatus, testSttConnection } from '../../../lib/tauri'
 import { STT_PROVIDERS } from '../../../lib/constants'
 
 const mockStore = {
@@ -43,6 +43,7 @@ vi.mock('../../../stores/appStore', () => ({
 }))
 
 vi.mock('../../../lib/tauri', () => ({
+  getCredentialStatus: vi.fn(),
   testSttConnection: vi.fn().mockResolvedValue(true),
 }))
 
@@ -60,6 +61,13 @@ beforeEach(() => {
   mockStore.updateConfig = vi.fn()
   mockStore.sttTestStatus = 'idle'
   mockStore.setSttTestStatus = vi.fn()
+  vi.mocked(getCredentialStatus).mockImplementation(async (namespace, provider) => ({
+    namespace,
+    provider,
+    hasSecret: false,
+    updatedAt: null,
+    storage: 'os-vault',
+  }))
 })
 
 afterEach(() => cleanup())
@@ -147,6 +155,33 @@ describe('SttSetupStep', () => {
       )
     },
   )
+
+  it('can test Aliyun using the saved key with an empty credential field', async () => {
+    mockStore.config.stt_provider = 'aliyun-qwen3-asr'
+    vi.mocked(getCredentialStatus).mockResolvedValueOnce({
+      namespace: 'stt',
+      provider: 'aliyun-qwen3-asr',
+      hasSecret: true,
+      updatedAt: null,
+      storage: 'os-vault',
+    })
+
+    render(<SttSetupStep />)
+    const button = screen.getByRole('button', { name: 'Test' })
+    expect(screen.getByLabelText('API key')).toHaveValue('')
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+    await waitFor(() => expect(mockStore.setSttTestStatus).toHaveBeenCalledWith('success'))
+    expect(getCredentialStatus).toHaveBeenCalledWith('stt', 'aliyun-qwen3-asr')
+    expect(testSttConnection).toHaveBeenCalledWith(
+      '',
+      'aliyun-qwen3-asr',
+      undefined,
+      undefined,
+      undefined,
+      'international',
+    )
+  })
 
   it('ignores a connection result after the credential changes', async () => {
     let finish: (value: boolean) => void = () => {}

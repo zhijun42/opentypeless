@@ -114,6 +114,21 @@ fn is_direct_openai(provider: &str, base_url: &str) -> bool {
             == Some(OPENAI_API_HOST)
 }
 
+pub(crate) fn is_dashscope_endpoint(base_url: &str) -> bool {
+    url::Url::parse(base_url.trim()).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str().is_some_and(|host| {
+                matches!(
+                    host,
+                    "dashscope.aliyuncs.com"
+                        | "dashscope-intl.aliyuncs.com"
+                        | "dashscope-us.aliyuncs.com"
+                ) || host.ends_with(".dashscope.aliyuncs.com")
+                    || host.ends_with(".maas.aliyuncs.com")
+            })
+    })
+}
+
 fn is_reasoning_model_without_sampling_controls(model: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
     model.starts_with("gpt-5")
@@ -202,6 +217,10 @@ pub fn build_chat_body(
             } else {
                 object.insert("max_tokens".to_string(), json!(max_tokens));
                 object.insert("temperature".to_string(), json!(temperature));
+            }
+            if model.trim() == "qwen3.8-flash" && is_dashscope_endpoint(base_url) {
+                // DashScope defaults to thinking, which can exhaust the output budget.
+                object.insert("enable_thinking".to_string(), json!(false));
             }
             body
         }
@@ -571,6 +590,37 @@ mod tests {
         assert_eq!(body["max_tokens"], 4096);
         assert_eq!(body["temperature"], 0.3);
         assert!(body.get("max_completion_tokens").is_none());
+    }
+
+    #[test]
+    fn qwen38_flash_disables_thinking_only_on_dashscope() {
+        for (base_url, model, expected) in [
+            (
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "qwen3.8-flash",
+                Some(&Value::Bool(false)),
+            ),
+            (
+                "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                "qwen3.8-flash",
+                Some(&Value::Bool(false)),
+            ),
+            (
+                "https://workspace.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+                "qwen3.8-flash",
+                Some(&Value::Bool(false)),
+            ),
+            (
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "qwen-plus",
+                None,
+            ),
+            ("https://example.com/v1", "qwen3.8-flash", None),
+        ] {
+            let body = build_chat_body("qwen", base_url, model, messages(), 256, 0.3, false);
+            assert_eq!(body.get("enable_thinking"), expected, "{base_url} {model}");
+            assert_eq!(body["model"], model);
+        }
     }
 
     #[test]

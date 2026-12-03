@@ -25,7 +25,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build && node scripts/verify-onboarding-css.mjs dist",
-    "build:mac-dev": "tauri build --debug --target aarch64-apple-darwin --bundles app --no-sign --ci --config src-tauri/tauri.macos-arm64-dev.conf.json -- --locked --offline",
+    "build:mac-dev": "tauri build --debug --target aarch64-apple-darwin --bundles app --no-sign --ci --config src-tauri/tauri.macos-arm64-dev.conf.json -- --locked --offline && bash scripts/install-macos-dev-app.sh",
     "build:onboarding-preview": "vite build --config vite.onboarding-preview.config.ts && node scripts/verify-onboarding-css.mjs onboarding-preview-dist onboarding-preview.html",
     "preview:onboarding": "vite preview --config vite.onboarding-preview.config.ts",
     "preview": "vite preview",

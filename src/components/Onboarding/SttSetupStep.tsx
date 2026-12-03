@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { isMacPlatform, useAppStore, type AppConfig } from '../../stores/appStore'
 import {
@@ -7,7 +7,8 @@ import {
   ONBOARDING_STT_PROVIDERS,
   STT_PROVIDERS,
 } from '../../lib/constants'
-import { testSttConnection } from '../../lib/tauri'
+import { getCredentialStatus, testSttConnection } from '../../lib/tauri'
+import { useDashScopeEnvironmentCredential } from '../../hooks/useDashScopeEnvironmentCredential'
 import { Select } from '../shared/Select'
 import { CheckCircle2, XCircle, Loader2 } from 'lucide-react'
 
@@ -17,6 +18,7 @@ export function SttSetupStep() {
   const updateConfig = useAppStore((s) => s.updateConfig)
   const sttTestStatus = useAppStore((s) => s.sttTestStatus)
   const setSttTestStatus = useAppStore((s) => s.setSttTestStatus)
+  const [savedCredentialProvider, setSavedCredentialProvider] = useState<string | null>(null)
   const testRequestId = useRef(0)
   const testPending = useRef(false)
   const fallbackProvider = ONBOARDING_STT_PROVIDERS[0]?.value ?? 'deepgram'
@@ -33,6 +35,26 @@ export function SttSetupStep() {
       : ONBOARDING_STT_PROVIDERS.some((p) => p.value === config.stt_provider)
         ? config.stt_provider
         : fallbackProvider
+  const apiKey = isCustomWhisper ? config.stt_custom_api_key : config.stt_api_key
+  const hasSavedCredential = savedCredentialProvider === selectedProvider
+  const usesEnvironmentKey = useDashScopeEnvironmentCredential('stt', selectedProvider, true)
+
+  useEffect(() => {
+    setSavedCredentialProvider(null)
+    if (isAppleSpeech || isCustomWhisper || apiKey.trim() || usesEnvironmentKey !== false) return
+
+    let active = true
+    void getCredentialStatus('stt', selectedProvider)
+      .then((status) => {
+        // The backend can test with the saved key without returning it to this form.
+        if (active && status.hasSecret) setSavedCredentialProvider(selectedProvider)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [apiKey, isAppleSpeech, isCustomWhisper, selectedProvider, usesEnvironmentKey])
+
   const testIdentity = JSON.stringify([
     selectedProvider,
     config.stt_api_key,
@@ -169,7 +191,7 @@ export function SttSetupStep() {
             <input
               type="password"
               aria-label={t('onboarding.stt.apiKeyLabel')}
-              value={isCustomWhisper ? config.stt_custom_api_key : config.stt_api_key}
+              value={usesEnvironmentKey ? '' : apiKey}
               onChange={(e) => {
                 updateConfig(
                   isCustomWhisper
@@ -178,7 +200,14 @@ export function SttSetupStep() {
                 )
                 setSttTestStatus('idle')
               }}
-              placeholder={t('onboarding.stt.apiKeyPlaceholder')}
+              readOnly={usesEnvironmentKey !== false}
+              placeholder={
+                usesEnvironmentKey
+                  ? 'DASHSCOPE_API_KEY'
+                  : hasSavedCredential
+                    ? '••••••••'
+                    : t('onboarding.stt.apiKeyPlaceholder')
+              }
               className="field-control min-w-0 flex-1"
             />
           )}
@@ -190,7 +219,7 @@ export function SttSetupStep() {
               (!isAppleSpeech &&
                 (isCustomWhisper
                   ? !config.stt_custom_base_url.trim() || !config.stt_custom_model.trim()
-                  : !config.stt_api_key))
+                  : !apiKey.trim() && !hasSavedCredential && !usesEnvironmentKey))
             }
             className="btn-outline flex h-10 shrink-0 cursor-pointer items-center gap-1.5 px-4 text-[13px] disabled:cursor-not-allowed disabled:opacity-40"
           >

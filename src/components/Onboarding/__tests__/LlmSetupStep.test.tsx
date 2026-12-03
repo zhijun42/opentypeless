@@ -103,6 +103,32 @@ describe('LlmSetupStep', () => {
     expect(mockStore.setLlmTestStatus).not.toHaveBeenCalledWith('success')
   })
 
+  it('selects qwen3.8-flash when switching to Qwen', () => {
+    render(<LlmSetupStep />)
+    fireEvent.click(screen.getByRole('combobox', { name: 'Service' }))
+    fireEvent.click(screen.getByRole('option', { name: 'providers.llm.qwen' }))
+    expect(mockStore.updateConfig).toHaveBeenCalledWith({
+      llm_provider: 'qwen',
+      llm_base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      llm_model: 'qwen3.8-flash',
+    })
+  })
+
+  it('shows provider connection errors with the API key redacted', async () => {
+    const apiKey = 'synthetic-llm-key'
+    mockStore.config = { ...mockStore.config, llm_provider: 'qwen', llm_api_key: apiKey }
+    vi.mocked(tauri.testLlmConnection).mockRejectedValueOnce(
+      new Error(`HTTP 403: access_denied for ${apiKey}`),
+    )
+    const { rerender } = render(<LlmSetupStep />)
+    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    await waitFor(() => expect(mockStore.setLlmTestStatus).toHaveBeenCalledWith('error'))
+
+    mockStore.llmTestStatus = 'error'
+    rerender(<LlmSetupStep />)
+    expect(screen.getByText('HTTP 403: access_denied for [redacted]')).toBeInTheDocument()
+  })
+
   it('does not complete a connection test after leaving setup', async () => {
     let finish: (value: boolean) => void = () => {}
     vi.mocked(tauri.testLlmConnection).mockReturnValueOnce(

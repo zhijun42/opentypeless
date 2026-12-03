@@ -1,5 +1,6 @@
 use crate::credentials::{
-    CredentialSecretReader, CredentialSecretRemover, CredentialVault, SystemCredentialVault,
+    dashscope_environment_secret, CredentialSecretReader, CredentialSecretRemover, CredentialVault,
+    SystemCredentialVault,
 };
 use crate::storage;
 use serde::Serialize;
@@ -34,6 +35,17 @@ pub fn get_credential_status<R: tauri::Runtime>(
 ) -> Result<CredentialStatus, String> {
     ensure_main_window(&window)?;
     credential_status_from_vault(namespace, provider, &SystemCredentialVault)
+}
+
+#[tauri::command]
+pub fn has_dashscope_environment_credential<R: tauri::Runtime>(
+    window: Window<R>,
+    namespace: String,
+    provider: String,
+    base_url: Option<String>,
+) -> Result<bool, String> {
+    ensure_main_window(&window)?;
+    Ok(dashscope_environment_secret(&namespace, &provider, base_url.as_deref()).is_some())
 }
 
 #[tauri::command]

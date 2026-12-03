@@ -22,6 +22,7 @@ import { SettingsControlGroup, SettingsRow } from './shared/SettingsRow'
 import { Select } from '../shared/Select'
 import { ProviderLogo } from '../shared/ProviderLogo'
 import { useProviderCredential } from '../../hooks/useProviderCredential'
+import { useDashScopeEnvironmentCredential } from '../../hooks/useDashScopeEnvironmentCredential'
 import { credentialErrorDetails } from '../../lib/credentialErrorDetails'
 import { providerErrorMessage } from '../../lib/providerErrorMessage'
 import { CheckCircle2, XCircle, Loader2, Crown } from 'lucide-react'
@@ -106,6 +107,11 @@ export function SttPane({ grouped = false }: { grouped?: boolean }) {
   }
   const credentialProvider = isCustomWhisper ? CUSTOM_WHISPER_PROVIDER : config.stt_provider
   const legacyApiKey = isCustomWhisper ? config.stt_custom_api_key : config.stt_api_key
+  const usesEnvironmentKey = useDashScopeEnvironmentCredential(
+    'stt',
+    credentialProvider,
+    isAliyunQwen3,
+  )
   const volcengineResourceId =
     config.stt_volcengine_resource_id || VOLCENGINE_STT_RESOURCES[0].value
   const {
@@ -113,7 +119,12 @@ export function SttPane({ grouped = false }: { grouped?: boolean }) {
     error: credentialErrorMessage,
     edit: editCredential,
     flush: flushCredential,
-  } = useProviderCredential('stt', credentialProvider, legacyApiKey, !isCloud && !isAppleSpeech)
+  } = useProviderCredential(
+    'stt',
+    credentialProvider,
+    legacyApiKey,
+    !isCloud && !isAppleSpeech && usesEnvironmentKey === false,
+  )
   const [sttDiagnostics, setSttDiagnostics] = useState<SttProviderDiagnostics | null>(null)
   const supportsAppleSpeech = platformCapabilities
     ? platformCapabilities.os === 'macos'
@@ -127,7 +138,7 @@ export function SttPane({ grouped = false }: { grouped?: boolean }) {
     ? appleSpeechReady
     : isCustomWhisper
       ? Boolean(config.stt_custom_base_url.trim() && config.stt_custom_model.trim())
-      : Boolean(apiKeyDraft.trim())
+      : usesEnvironmentKey === true || Boolean(apiKeyDraft.trim())
   const goUpgrade = () => {
     window.location.hash = '#/upgrade'
   }
@@ -641,7 +652,8 @@ export function SttPane({ grouped = false }: { grouped?: boolean }) {
                 resetTest()
               }}
               onBlur={() => void flushCredential()}
-              placeholder={t('settings.enterApiKey')}
+              readOnly={usesEnvironmentKey !== false}
+              placeholder={usesEnvironmentKey ? 'DASHSCOPE_API_KEY' : t('settings.enterApiKey')}
               className="field-control"
             />
           </SettingsControlGroup>

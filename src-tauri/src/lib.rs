@@ -1980,13 +1980,15 @@ pub fn run() {
 
     // Builder-managed state exists before Tauri creates configured webviews.
     // Registering this in `.setup(...)` races the main renderer's first invoke on WebView2.
+    let skip_cloud_session_restore =
+        std::env::args().any(|arg| arg == "--skip-cloud-session-restore");
     let builder = tauri::Builder::default()
         .manage(history_sync_consent::ConsentStore::default())
         .manage(history_sync_proposal::ProposalStore::default())
         .manage(session_commit::SessionCommitAttempts::default())
         .manage(SessionTokenStore(
             Arc::new(Mutex::new(String::new())),
-            std::sync::atomic::AtomicBool::new(false),
+            std::sync::atomic::AtomicBool::new(skip_cloud_session_restore),
             Mutex::new(uuid::Uuid::new_v4().to_string()),
         ));
 
@@ -2390,6 +2392,7 @@ pub fn run() {
             commands::config::update_scene_configuration,
             commands::config::set_active_scene,
             commands::credentials::get_credential_status,
+            commands::credentials::has_dashscope_environment_credential,
             commands::credentials::read_credential,
             commands::credentials::set_credential,
             commands::credentials::clear_credential,

@@ -7,6 +7,8 @@ import {
   llmProviderRequiresApiKey,
 } from '../../lib/constants'
 import { testLlmConnection, fetchLlmModels } from '../../lib/tauri'
+import { useDashScopeEnvironmentCredential } from '../../hooks/useDashScopeEnvironmentCredential'
+import { providerErrorMessage } from '../../lib/providerErrorMessage'
 import { Select } from '../shared/Select'
 import { ModelInput } from '../shared/ModelInput'
 import { CheckCircle2, XCircle, Loader2, RefreshCw } from 'lucide-react'
@@ -19,6 +21,7 @@ export function LlmSetupStep() {
   const setLlmTestStatus = useAppStore((s) => s.setLlmTestStatus)
 
   const [models, setModels] = useState<string[]>([])
+  const [testErrorMessage, setTestErrorMessage] = useState<string | null>(null)
   const [fetchingModels, setFetchingModels] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const testRequestId = useRef(0)
@@ -32,6 +35,14 @@ export function LlmSetupStep() {
     ? config.llm_provider
     : fallbackProvider
   const requiresApiKey = llmProviderRequiresApiKey(selectedProvider)
+  const usesEnvironmentKey = useDashScopeEnvironmentCredential(
+    'llm',
+    selectedProvider,
+    requiresApiKey,
+    config.llm_base_url,
+  )
+  const apiKey = usesEnvironmentKey ? '' : config.llm_api_key
+  const hasApiKey = usesEnvironmentKey === true || Boolean(apiKey.trim())
   const endpointIdentity = JSON.stringify([
     selectedProvider,
     config.llm_api_key,
@@ -47,6 +58,7 @@ export function LlmSetupStep() {
     testRequestId.current += 1
     testPending.current = false
     setLlmTestStatus('idle')
+    setTestErrorMessage(null)
   }, [testIdentity, setLlmTestStatus])
 
   useEffect(() => {
@@ -105,30 +117,34 @@ export function LlmSetupStep() {
   // Auto-fetch when API key changes (debounced)
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
-    if ((requiresApiKey && !config.llm_api_key) || !config.llm_base_url) return
+    if ((requiresApiKey && !hasApiKey) || !config.llm_base_url) return
     debounceRef.current = setTimeout(() => {
-      doFetchModels(config.llm_api_key, selectedProvider, config.llm_base_url)
+      doFetchModels(apiKey, selectedProvider, config.llm_base_url)
     }, 500)
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current)
     }
-  }, [config.llm_api_key, config.llm_base_url, doFetchModels, requiresApiKey, selectedProvider])
+  }, [apiKey, config.llm_base_url, doFetchModels, hasApiKey, requiresApiKey, selectedProvider])
 
   const handleTest = async () => {
     if (testPending.current) return
     const requestId = ++testRequestId.current
     testPending.current = true
     setLlmTestStatus('testing')
+    setTestErrorMessage(null)
     try {
       const ok = await testLlmConnection(
-        config.llm_api_key,
+        apiKey,
         selectedProvider,
         config.llm_base_url,
         config.llm_model,
       )
       if (requestId === testRequestId.current) setLlmTestStatus(ok ? 'success' : 'error')
-    } catch {
-      if (requestId === testRequestId.current) setLlmTestStatus('error')
+    } catch (error) {
+      if (requestId === testRequestId.current) {
+        setTestErrorMessage(providerErrorMessage(error, config.llm_api_key.trim(), null))
+        setLlmTestStatus('error')
+      }
     } finally {
       if (requestId === testRequestId.current) testPending.current = false
     }
@@ -161,25 +177,28 @@ export function LlmSetupStep() {
             <input
               type="password"
               aria-label={t('onboarding.llm.apiKeyLabel')}
-              value={config.llm_api_key}
+              value={apiKey}
+              readOnly={usesEnvironmentKey !== false}
               onChange={(e) => {
                 updateConfig({ llm_api_key: e.target.value })
                 setLlmTestStatus('idle')
               }}
-              placeholder={t('onboarding.llm.apiKeyPlaceholder')}
+              placeholder={
+                usesEnvironmentKey ? 'DASHSCOPE_API_KEY' : t('onboarding.llm.apiKeyPlaceholder')
+              }
               className="field-control min-w-0 flex-1"
             />
             <button
               type="button"
               onClick={handleTest}
-              disabled={!config.llm_api_key || llmTestStatus === 'testing'}
+              disabled={!hasApiKey || llmTestStatus === 'testing'}
               className="btn-outline flex h-10 shrink-0 cursor-pointer items-center gap-1.5 px-4 text-[13px] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {llmTestStatus === 'testing' && <Loader2 size={14} className="animate-spin" />}
               {t('onboarding.llm.testButton')}
             </button>
           </div>
-          <TestStatusHint status={llmTestStatus} />
+          <TestStatusHint status={llmTestStatus} errorMessage={testErrorMessage} />
         </Field>
       )}
 
@@ -196,10 +215,8 @@ export function LlmSetupStep() {
           </div>
           <button
             type="button"
-            onClick={() => doFetchModels(config.llm_api_key, selectedProvider, config.llm_base_url)}
-            disabled={
-              fetchingModels || !config.llm_base_url || (requiresApiKey && !config.llm_api_key)
-            }
+            onClick={() => doFetchModels(apiKey, selectedProvider, config.llm_base_url)}
+            disabled={fetchingModels || !config.llm_base_url || (requiresApiKey && !hasApiKey)}
             className="btn-outline grid h-10 w-10 shrink-0 cursor-pointer place-items-center disabled:cursor-not-allowed disabled:opacity-40"
             title={t('onboarding.llm.fetchModelsTitle')}
           >
@@ -236,7 +253,9 @@ export function LlmSetupStep() {
             </button>
           )}
         </div>
-        {!requiresApiKey && <TestStatusHint status={llmTestStatus} />}
+        {!requiresApiKey && (
+          <TestStatusHint status={llmTestStatus} errorMessage={testErrorMessage} />
+        )}
       </Field>
     </div>
   )
@@ -251,7 +270,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
-function TestStatusHint({ status }: { status: string }) {
+function TestStatusHint({ status, errorMessage }: { status: string; errorMessage: string | null }) {
   const { t } = useTranslation()
   if (status === 'success') {
     return (
@@ -263,7 +282,10 @@ function TestStatusHint({ status }: { status: string }) {
   if (status === 'error') {
     return (
       <p className="flex items-center gap-1 text-[12px] text-error mt-2">
-        <XCircle size={13} /> {t('onboarding.llm.connectionFail')}
+        <XCircle size={13} className="shrink-0" />
+        <span className="min-w-0 break-words">
+          {errorMessage || t('onboarding.llm.connectionFail')}
+        </span>
       </p>
     )
   }

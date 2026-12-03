@@ -324,6 +324,7 @@ describe('LlmPane', () => {
     mockAuthStore.licenseStatus = null
 
     vi.clearAllMocks()
+    vi.mocked(tauri.hasDashScopeEnvironmentCredential).mockResolvedValue(false)
     vi.mocked(tauri.readCredential).mockResolvedValue(null)
     vi.mocked(tauri.setCredential).mockResolvedValue(undefined)
     vi.mocked(tauri.getLlmModelCapability).mockResolvedValue('unknown')
@@ -421,6 +422,31 @@ describe('LlmPane', () => {
   })
 
   describe('API Key input', () => {
+    it('tests Qwen with the environment key without reading the vault', async () => {
+      mockAppStore.config.llm_provider = 'qwen'
+      mockAppStore.config.llm_base_url = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+      mockAppStore.config.llm_model = 'qwen3.8-flash'
+      mockAppStore.config.llm_api_key = ''
+      vi.mocked(tauri.hasDashScopeEnvironmentCredential).mockResolvedValue(true)
+      vi.mocked(tauri.benchLlmConnection).mockResolvedValueOnce(120)
+
+      render(<LlmPane />)
+      const input = await screen.findByPlaceholderText('DASHSCOPE_API_KEY')
+      expect(input).toHaveAttribute('readonly')
+      expect(input).toHaveValue('')
+      fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+
+      await waitFor(() =>
+        expect(tauri.benchLlmConnection).toHaveBeenCalledWith(
+          '',
+          'qwen',
+          mockAppStore.config.llm_base_url,
+          'qwen3.8-flash',
+        ),
+      )
+      expect(tauri.readCredential).not.toHaveBeenCalled()
+    })
+
     it('shows a load error rather than a save error when credential reading fails', async () => {
       vi.mocked(tauri.readCredential).mockRejectedValueOnce(new Error('synthetic-private-detail'))
       render(<LlmPane />)
