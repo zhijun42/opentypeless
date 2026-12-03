@@ -320,7 +320,9 @@ impl LlmProvider for CloudLlmProvider {
         let response = response.ok_or_else(|| last_error.unwrap())?;
 
         if let Some(callback) = on_chunk {
+            let check_language = req.checks_chinese_preservation();
             let mut full_text = String::new();
+            let mut typography = super::typography::Typography::default();
             let mut stream = response.bytes_stream();
             let mut decoder = super::sse::SseDecoder::new(MAX_CLOUD_STREAM_BYTES);
             let mut completed = false;
@@ -354,7 +356,10 @@ impl LlmProvider for CloudLlmProvider {
                         if !content.is_empty() {
                             check_cloud_stream_size(full_text.len(), content.len())?;
                             full_text.push_str(&content);
-                            callback(&content);
+                            let formatted = typography.push(&content);
+                            if !check_language && !formatted.is_empty() {
+                                callback(&formatted);
+                            }
                         }
                     }
                 }
@@ -366,9 +371,15 @@ impl LlmProvider for CloudLlmProvider {
                 ));
             }
             require_cloud_response_text(&full_text)?;
-            Ok(PolishResponse {
-                polished_text: full_text,
-            })
+            let tail = typography.finish();
+            if !check_language && !tail.is_empty() {
+                callback(&tail);
+            }
+            let polished_text = req.finalize_polish(&full_text);
+            if check_language {
+                callback(&polished_text);
+            }
+            Ok(PolishResponse { polished_text })
         } else {
             let v = read_cloud_response(response, &config.api_key).await?;
             let text = v["text"]
@@ -379,7 +390,7 @@ impl LlmProvider for CloudLlmProvider {
 
             require_cloud_response_text(&text)?;
             Ok(PolishResponse {
-                polished_text: text,
+                polished_text: req.finalize_polish(&text),
             })
         }
     }
@@ -818,6 +829,8 @@ mod tests {
                 language_variants: Default::default(),
                 raw_text: if matches!(scenario, CloudStreamScenario::Translation) {
                     "请明天把会议记录发给我。".to_string()
+                } else if matches!(scenario, CloudStreamScenario::Completed) {
+                    "합성 받아쓰기.".to_string()
                 } else {
                     "Synthetic dictation".to_string()
                 },

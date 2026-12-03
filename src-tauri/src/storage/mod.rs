@@ -616,7 +616,7 @@ impl Default for AppConfig {
             llm_model: "google/gemini-2.5-flash".to_string(),
             llm_base_url: "https://openrouter.ai/api/v1".to_string(),
             polish_enabled: true,
-            context_adaptation_enabled: true,
+            context_adaptation_enabled: false,
             personalization: crate::personalization::PersonalizationConfig::default(),
             voice_routing_flags: crate::voice_intent::VoiceRoutingFlags::default(),
             polish_style: "clean".to_string(),
@@ -7386,6 +7386,7 @@ mod tests {
     #[test]
     fn scene_prompt_resolution_supports_builtins_custom_scenes_and_compat_family_lookup() {
         let mut config = AppConfig::default();
+        config.context_adaptation_enabled = true;
         config.custom_scenes.push(CustomScene {
             id: "custom_focus".to_string(),
             name: "Focus".to_string(),
@@ -7460,6 +7461,7 @@ mod tests {
     #[test]
     fn system_scene_overrides_replace_default_system_prompts() {
         let mut config = AppConfig {
+            context_adaptation_enabled: true,
             system_scene_overrides: vec![SystemSceneOverride {
                 id: "system_email".to_string(),
                 prompt_template: "Use a warm email body with concise bullets.".to_string(),

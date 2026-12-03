@@ -182,7 +182,9 @@ impl LlmProvider for OpenAiProvider {
 
         if let Some(callback) = on_chunk {
             // Streaming mode
+            let check_language = req.checks_chinese_preservation();
             let mut full_text = String::new();
+            let mut typography = super::typography::Typography::default();
             let mut reasoning_text = String::new();
             let mut stream = response.bytes_stream();
 
@@ -230,7 +232,10 @@ impl LlmProvider for OpenAiProvider {
                             if !content.is_empty() {
                                 check_polish_stream_size(full_text.len(), content.len())?;
                                 full_text.push_str(&content);
-                                callback(&content);
+                                let formatted = typography.push(&content);
+                                if !check_language && !formatted.is_empty() {
+                                    callback(&formatted);
+                                }
                             }
                         }
 
@@ -270,14 +275,22 @@ impl LlmProvider for OpenAiProvider {
                     "LLM content empty, using reasoning_content ({} chars) as output",
                     reasoning_text.len()
                 );
-                callback(&reasoning_text);
+                if !check_language {
+                    callback(&super::typography::normalize(&reasoning_text));
+                }
                 full_text = reasoning_text;
+            }
+            let tail = typography.finish();
+            if !check_language && !tail.is_empty() {
+                callback(&tail);
             }
             ensure_polish_answer(&full_text)?;
 
-            Ok(PolishResponse {
-                polished_text: full_text,
-            })
+            let polished_text = req.finalize_polish(&full_text);
+            if check_language {
+                callback(&polished_text);
+            }
+            Ok(PolishResponse { polished_text })
         } else {
             // Non-streaming mode
             let v = read_polish_response(response).await?;
@@ -298,7 +311,7 @@ impl LlmProvider for OpenAiProvider {
             ensure_polish_answer(&text)?;
 
             Ok(PolishResponse {
-                polished_text: text,
+                polished_text: req.finalize_polish(&text),
             })
         }
     }
@@ -415,7 +428,7 @@ mod tests {
                     .unwrap();
                 }
             };
-            let response = r#"{"choices":[{"message":{"content":"Check the login event. Do not refactor."},"finish_reason":"stop"}]}"#;
+            let response = r#"{"choices":[{"message":{"content":"로그인 이벤트를 확인하고 리팩터링하지 마세요."},"finish_reason":"stop"}]}"#;
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
             body
         });
@@ -426,7 +439,7 @@ mod tests {
         let request = PolishRequest {
             preferred_language: "ko".into(),
             language_variants: Default::default(),
-            raw_text: "Check the login event, do not refactor.".into(),
+            raw_text: "로그인 이벤트를 확인하고 리팩터링하지 마세요.".into(),
             context: crate::app_detector::types::ContextProfile::general_native().summary(),
             dictionary: vec![],
             correction_rules: vec![],
@@ -485,7 +498,7 @@ mod tests {
             .contains(&request.raw_text));
         assert_eq!(
             response.polished_text,
-            "Check the login event. Do not refactor."
+            "로그인 이벤트를 확인하고 리팩터링하지 마세요."
         );
     }
 

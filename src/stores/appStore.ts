@@ -860,7 +860,7 @@ const defaultConfig: AppConfig = {
   llm_model: 'google/gemini-2.5-flash',
   llm_base_url: 'https://openrouter.ai/api/v1',
   polish_enabled: true,
-  context_adaptation_enabled: true,
+  context_adaptation_enabled: false,
   personalization: {
     enabled: false,
     detail: 'clean',

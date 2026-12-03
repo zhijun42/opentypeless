@@ -146,6 +146,7 @@ mod tests {
     #[test]
     fn disabled_scene_and_global_adaptation_switch_bypass_automatic_prompt() {
         let mut config = crate::storage::AppConfig::default();
+        config.context_adaptation_enabled = true;
         let family = crate::app_detector::types::ContextFamily::WorkChat;
         assert!(crate::storage::automatic_scene_prompt(&config, family, None).is_some());
         config

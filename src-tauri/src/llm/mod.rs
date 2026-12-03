@@ -6,6 +6,8 @@ mod polish_locale;
 pub mod prompt;
 pub mod protocol;
 mod sse;
+mod typography;
+pub(crate) use typography::normalize as normalize_text;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -73,6 +75,52 @@ impl PolishRequest {
         );
     }
 
+    fn is_plain_dictation(&self) -> bool {
+        self.voice_intent.kind == crate::voice_intent::VoiceIntentKind::DictateInsert
+            && !self.translation_enabled()
+            && self
+                .selected_text
+                .as_ref()
+                .is_none_or(|text| text.trim().is_empty())
+    }
+
+    fn spoken_language_hint(&self) -> &str {
+        if !self.is_plain_dictation() {
+            return &self.preferred_language;
+        }
+        if self
+            .raw_text
+            .chars()
+            .any(|ch| matches!(ch, '\u{3040}'..='\u{30ff}'))
+        {
+            "ja"
+        } else if self
+            .raw_text
+            .chars()
+            .any(|ch| matches!(ch, '\u{ac00}'..='\u{d7af}'))
+        {
+            "ko"
+        } else if self.raw_text.chars().any(typography::han) {
+            "zh"
+        } else {
+            ""
+        }
+    }
+
+    pub(super) fn checks_chinese_preservation(&self) -> bool {
+        self.is_plain_dictation() && self.spoken_language_hint() == "zh"
+    }
+
+    pub(super) fn finalize_polish(&self, candidate: &str) -> String {
+        if self.checks_chinese_preservation() && !candidate.chars().any(typography::han) {
+            // A normal dictation must never silently turn a Chinese passage into a translation.
+            tracing::warn!("Polish removed the source writing system; using the transcription");
+            typography::normalize(&self.raw_text)
+        } else {
+            typography::normalize(candidate)
+        }
+    }
+
     pub(super) fn system_prompt(&self) -> String {
         let mut prompt = prompt::build_preferred_polish_prompt(
             prompt::ContextPromptOptions {
@@ -92,7 +140,7 @@ impl PolishRequest {
                     .is_some_and(|text| !text.trim().is_empty()),
                 voice_intent: Some(&self.voice_intent),
             },
-            &self.preferred_language,
+            self.spoken_language_hint(),
         );
         self.apply_language_variants(&mut prompt);
         prompt
@@ -439,6 +487,17 @@ mod context_prompt_contract_tests {
             .unwrap(),
         };
         assert!(!request.translation_enabled());
+        request.raw_text = "OK，我在Sublime说话，再切到Codex输入。".into();
+        assert_eq!(request.spoken_language_hint(), "zh");
+        assert_eq!(
+            request.finalize_polish("OK, I am talking in Sublime."),
+            "OK, 我在Sublime说话，再切到Codex输入。",
+        );
+        assert_eq!(
+            request.finalize_polish("OK，我在Sublime说话。"),
+            "OK, 我在Sublime说话。",
+        );
+        request.raw_text = "Synthetic content".into();
         request.translate_enabled = true;
         assert!(request.translation_enabled());
         request.translate_enabled = false;

@@ -3760,10 +3760,11 @@ impl PipelineHandle {
             }
 
             // No polishing — output raw text directly
+            let formatted = llm::normalize_text(provider_text);
             let output_result = self
                 .output_text(
                     operation,
-                    provider_text,
+                    &formatted,
                     &app_ctx.profile.app_label,
                     &app_ctx.target_guard,
                     config,
@@ -3788,7 +3789,7 @@ impl PipelineHandle {
                 history_output_metadata_for_output_result(output_result.as_ref(), intentional_copy)
             };
             return PolishTextOutcome {
-                final_text: provider_text.to_string(),
+                final_text: formatted,
                 llm_elapsed: std::time::Duration::ZERO,
                 history_output_status: output_metadata.status,
                 history_output_error: output_metadata.error,
@@ -3870,6 +3871,7 @@ impl PipelineHandle {
         {
             polish_context.family = crate::app_detector::types::ContextFamily::General;
             polish_context.profile_id = "general.native".into();
+            polish_context.app_label = "General".into();
             polish_context.override_id = None;
         }
         let req = PolishRequest {
@@ -3881,11 +3883,15 @@ impl PipelineHandle {
             correction_rules,
             polish_style: config.polish_style.clone(),
             mapped_scene_prompt,
-            active_scene_prompt: config
-                .active_scene
-                .as_ref()
-                .map(|scene| scene.prompt_template.clone())
-                .unwrap_or_default(),
+            active_scene_prompt: if config.context_adaptation_enabled {
+                config
+                    .active_scene
+                    .as_ref()
+                    .map(|scene| scene.prompt_template.clone())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            },
             personal_style_prompt: if selected_text.is_none()
                 && !config.translate_enabled
                 && !matches!(
@@ -4265,10 +4271,11 @@ impl PipelineHandle {
                         "LLM generation failed; no application text was changed",
                     );
                 }
+                let formatted = llm::normalize_text(provider_text);
                 let output_result = self
                     .output_text(
                         operation,
-                        provider_text,
+                        &formatted,
                         &app_ctx.profile.app_label,
                         &app_ctx.target_guard,
                         config,
@@ -4287,7 +4294,7 @@ impl PipelineHandle {
                     &polish_history_error(&e),
                 );
                 PolishTextOutcome {
-                    final_text: provider_text.to_string(),
+                    final_text: formatted,
                     llm_elapsed: elapsed,
                     history_output_status: output_metadata.status,
                     history_output_error: output_metadata.error,
@@ -4490,7 +4497,11 @@ impl PipelineHandle {
             audio,
         } = save;
         let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-        let scene_diagnostics = active_scene_history_diagnostics(config.active_scene.as_ref());
+        let active_scene = config
+            .context_adaptation_enabled
+            .then_some(config.active_scene.as_ref())
+            .flatten();
+        let scene_diagnostics = active_scene_history_diagnostics(active_scene);
         let entry = storage::HistoryEntry {
             has_audio: audio.is_some(),
             id: 0, // auto-increment

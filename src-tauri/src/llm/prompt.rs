@@ -185,6 +185,9 @@ pub(super) fn build_preferred_polish_prompt(
             .voice_intent
             .is_none_or(|intent| intent.kind == VoiceIntentKind::DictateInsert);
     if ordinary_dictation {
+        if base.is_empty() {
+            return build_context_system_prompt(options);
+        }
         if let Some(locale) = super::polish_locale::for_language(base) {
             return build_context_prompt(options, Some((&locale, language_examples(base).1)));
         }
