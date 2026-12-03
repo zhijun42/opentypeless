@@ -425,6 +425,7 @@ mod tests {
             mapped_scene_prompt: String::new(),
             active_scene_prompt: String::new(),
             polish_custom_prompt: String::new(),
+            dictation_prompt: String::new(),
             translate_enabled: false,
             target_lang: "en".into(),
             selected_text: None,
@@ -855,6 +856,7 @@ mod tests {
                     String::new()
                 },
                 polish_custom_prompt: String::new(),
+                dictation_prompt: String::new(),
                 translate_enabled: false,
                 target_lang: "en".to_string(),
                 selected_text: None,

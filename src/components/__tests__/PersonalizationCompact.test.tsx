@@ -26,7 +26,8 @@ it('shows one cleanup selector, one app switch and no visible instruction form',
   expect(screen.queryByText('表达语气')).toBeNull()
   expect(screen.queryByText('内容结构')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /我的要求/ }))
-  expect(screen.getAllByRole('textbox')).toHaveLength(1)
+  expect(screen.getByRole('textbox', { name: '我的要求' })).toBeInTheDocument()
+  expect(screen.getByText('附加写作偏好').closest('details')).not.toHaveAttribute('open')
 })
 
 it('keeps local preview choices out of saved configuration', () => {

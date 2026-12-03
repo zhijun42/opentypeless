@@ -36,6 +36,7 @@ type SafeScalarKey =
   | 'context_adaptation_enabled'
   | 'polish_style'
   | 'polish_custom_prompt'
+  | 'dictation_prompt'
   | 'polish_chinese_script'
   | 'translate_enabled'
   | 'target_lang'
@@ -145,6 +146,7 @@ export function createBackupSettings(config: AppConfig): BackupSettings {
     context_adaptation_enabled: config.context_adaptation_enabled,
     polish_style: config.polish_style,
     polish_custom_prompt: config.polish_custom_prompt,
+    dictation_prompt: config.dictation_prompt,
     polish_chinese_script: config.polish_chinese_script,
     custom_scenes: Array.isArray(config.custom_scenes)
       ? config.custom_scenes.map((scene) => ({
@@ -274,6 +276,7 @@ const SAFE_SCALAR_KEYS: readonly SafeScalarKey[] = [
   'context_adaptation_enabled',
   'polish_style',
   'polish_custom_prompt',
+  'dictation_prompt',
   'polish_chinese_script',
   'translate_enabled',
   'target_lang',

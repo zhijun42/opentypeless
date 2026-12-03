@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown } from 'lucide-react'
 import { useAppStore, type AppConfig } from '../stores/appStore'
+import { getDefaultDictationPrompt } from '../lib/tauri'
 import { SettingsRow } from './Settings/shared/SettingsRow'
 import { Select } from './shared/Select'
 import { PersonalizationAdvanced } from './PersonalizationAdvanced'
@@ -26,8 +27,14 @@ export function PersonalizationSettings({
     polish_style: 'minimal',
     context_adaptation_enabled: true,
   })
-  const [rulesOpen, setRulesOpen] = useState(false)
+  const [rulesOpen, setRulesOpen] = useState(!browserPreview)
+  const [promptLanguage, setPromptLanguage] = useState(chinese ? 'zh' : '')
+  const [loadedPrompt, setLoadedPrompt] = useState<{ key: string; text: string } | null>(null)
+  const [failedPromptKey, setFailedPromptKey] = useState<string | null>(null)
+  const [promptDraft, setPromptDraft] = useState<string | null>(null)
   const config = browserPreview ? preview : stored
+  const promptKey = `${config.polish_style}:${promptLanguage}`
+  const defaultPrompt = loadedPrompt?.key === promptKey ? loadedPrompt.text : ''
   const rules = [
     config.polish_custom_prompt.trim(),
     config.personalization.enabled ? config.personalization.rules.trim() : '',
@@ -43,6 +50,27 @@ export function PersonalizationSettings({
       setSavedConfig(useAppStore.getState().config)
     }
   }, [browserPreview, setSavedConfig])
+  useEffect(() => {
+    if (browserPreview || !rulesOpen) return
+    let current = true
+    void getDefaultDictationPrompt(config.polish_style, promptLanguage).then(
+      (prompt) => {
+        if (current) {
+          setLoadedPrompt({ key: promptKey, text: prompt })
+          setFailedPromptKey(null)
+        }
+      },
+      () => {
+        if (current) setFailedPromptKey(promptKey)
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [browserPreview, config.polish_style, promptKey, promptLanguage, rulesOpen])
+  const editorValue = promptDraft ?? (config.dictation_prompt || defaultPrompt)
+  const promptChanged =
+    promptDraft !== null && promptDraft.trim() !== (config.dictation_prompt || defaultPrompt)
   const value = config.polish_enabled ? config.polish_style : 'off'
   const options = [
     { value: 'off', label: chinese ? '关闭' : 'Off' },
@@ -113,35 +141,120 @@ export function PersonalizationSettings({
           <span>
             {chinese ? '我的要求' : 'My instructions'}
             <span className="ml-2 text-[12px] text-text-tertiary">
-              {chinese ? '可选' : 'Optional'}
+              {config.dictation_prompt
+                ? chinese
+                  ? '自定义提示词'
+                  : 'Custom prompt'
+                : chinese
+                  ? '默认提示词'
+                  : 'Default prompt'}
             </span>
           </span>
           <ChevronDown size={15} className={rulesOpen ? 'rotate-180' : ''} />
         </button>
         {rulesOpen && (
           <div className="pb-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[13px] text-text-secondary">
+                {chinese
+                  ? '修改并保存后，所有应用的普通听写都使用这份提示词。'
+                  : 'Save your changes to use this prompt for dictation in every app.'}
+              </p>
+              {!config.dictation_prompt && !browserPreview && (
+                <Select
+                  aria-label={chinese ? '默认提示词语言' : 'Default prompt language'}
+                  value={promptLanguage}
+                  disabled={promptDraft !== null}
+                  options={[
+                    { value: '', label: chinese ? '通用' : 'General' },
+                    { value: 'zh', label: '中文' },
+                    { value: 'ja', label: '日本語' },
+                    { value: 'ko', label: '한국어' },
+                  ]}
+                  onChange={setPromptLanguage}
+                />
+              )}
+            </div>
             <textarea
               aria-label={chinese ? '我的要求' : 'My instructions'}
-              value={rules}
-              disabled={!config.polish_enabled}
-              maxLength={2000}
-              rows={3}
-              onChange={(event) =>
-                change({
-                  polish_custom_prompt: event.target.value,
-                  personalization: {
-                    ...config.personalization,
-                    rules: '',
-                  },
-                })
+              value={editorValue}
+              disabled={
+                !config.polish_enabled || (!browserPreview && !editorValue && promptDraft === null)
               }
+              maxLength={12000}
+              rows={12}
+              onChange={(event) => setPromptDraft(event.target.value)}
               placeholder={
-                chinese
-                  ? '例如：保留口语，不加客套话，技术术语用英文。'
-                  : 'For example: keep a conversational tone, avoid pleasantries and preserve technical terms.'
+                browserPreview
+                  ? chinese
+                    ? '在桌面应用中查看默认提示词。'
+                    : 'View the default prompt in the desktop app.'
+                  : failedPromptKey === promptKey
+                    ? chinese
+                      ? '无法加载默认提示词。'
+                      : 'Could not load the default prompt.'
+                    : chinese
+                      ? '正在加载默认提示词…'
+                      : 'Loading default prompt…'
               }
               className="field-control w-full resize-y"
+              spellCheck={false}
             />
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                className="btn-ghost min-h-8 px-3"
+                disabled={!config.dictation_prompt && promptDraft === null}
+                onClick={() => {
+                  setPromptDraft(null)
+                  change({ dictation_prompt: '' })
+                }}
+              >
+                {chinese ? '恢复默认提示词' : 'Restore default prompt'}
+              </button>
+              <button
+                type="button"
+                className="btn-primary min-h-8 px-3"
+                disabled={!config.polish_enabled || !promptChanged || !promptDraft?.trim()}
+                onClick={() => {
+                  if (promptDraft?.trim()) {
+                    change({ dictation_prompt: promptDraft.trim() })
+                    setPromptDraft(null)
+                  }
+                }}
+              >
+                {chinese ? '保存提示词' : 'Save prompt'}
+              </button>
+            </div>
+            {!config.dictation_prompt && (
+              <details className="mt-4">
+                <summary className="cursor-pointer text-[13px] text-text-secondary">
+                  {chinese ? '附加写作偏好' : 'Additional writing preferences'}
+                </summary>
+                <textarea
+                  aria-label={chinese ? '附加写作偏好' : 'Additional writing preferences'}
+                  value={rules}
+                  disabled={!config.polish_enabled}
+                  maxLength={2000}
+                  rows={3}
+                  onChange={(event) =>
+                    change({
+                      polish_custom_prompt: event.target.value,
+                      personalization: {
+                        ...config.personalization,
+                        rules: '',
+                      },
+                    })
+                  }
+                  placeholder={
+                    chinese
+                      ? '例如：保留口语，不加客套话，技术术语用英文。'
+                      : 'For example: keep a conversational tone, avoid pleasantries and preserve technical terms.'
+                  }
+                  className="field-control mt-2 w-full resize-y"
+                />
+              </details>
+            )}
           </div>
         )}
       </section>

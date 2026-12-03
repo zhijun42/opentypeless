@@ -11,6 +11,11 @@ fn ensure_model_configuration_window(label: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_default_dictation_prompt(style: String, language: String) -> String {
+    crate::llm::prompt::default_dictation_prompt(&style, &language)
+}
+
+#[tauri::command]
 pub fn get_llm_model_capability(
     provider: String,
     base_url: String,

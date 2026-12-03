@@ -54,6 +54,7 @@ pub struct PolishRequest {
     pub mapped_scene_prompt: String,
     pub active_scene_prompt: String,
     pub polish_custom_prompt: String,
+    pub dictation_prompt: String,
     pub translate_enabled: bool,
     pub target_lang: String,
     pub selected_text: Option<String>,
@@ -122,6 +123,15 @@ impl PolishRequest {
     }
 
     pub(super) fn system_prompt(&self) -> String {
+        if self.is_plain_dictation() && !self.dictation_prompt.trim().is_empty() {
+            let mut prompt = prompt::build_custom_dictation_prompt(
+                &self.dictation_prompt,
+                &self.dictionary,
+                &self.correction_rules,
+            );
+            self.apply_language_variants(&mut prompt);
+            return prompt;
+        }
         let mut prompt = prompt::build_preferred_polish_prompt(
             prompt::ContextPromptOptions {
                 context: &self.context,
@@ -471,6 +481,7 @@ mod context_prompt_contract_tests {
             mapped_scene_prompt: String::new(),
             active_scene_prompt: String::new(),
             polish_custom_prompt: String::new(),
+            dictation_prompt: String::new(),
             translate_enabled: false,
             target_lang: "en".into(),
             selected_text: None,
@@ -489,6 +500,13 @@ mod context_prompt_contract_tests {
         assert!(!request.translation_enabled());
         request.raw_text = "OK，我在Sublime说话，再切到Codex输入。".into();
         assert_eq!(request.spoken_language_hint(), "zh");
+        let defaults = super::prompt::default_dictation_prompt("minimal", "zh");
+        assert!(defaults.contains("润色强度：轻改"));
+        request.dictation_prompt = "Preserve deliberate hesitations.".to_owned();
+        let edited = request.system_prompt();
+        assert!(edited.starts_with(&request.dictation_prompt));
+        assert!(edited.contains("Preserve its meaning and spoken languages"));
+        assert!(!edited.contains("润色强度"));
         assert_eq!(
             request.finalize_polish("OK, I am talking in Sublime."),
             "OK, 我在Sublime说话，再切到Codex输入。",
@@ -500,6 +518,8 @@ mod context_prompt_contract_tests {
         request.raw_text = "Synthetic content".into();
         request.translate_enabled = true;
         assert!(request.translation_enabled());
+        assert!(!request.system_prompt().contains(&request.dictation_prompt));
+        request.dictation_prompt.clear();
         request.translate_enabled = false;
         request.voice_intent = crate::voice_intent::VoiceIntent::from_parts(
             crate::voice_intent::VoiceIntentKind::TranslateInsert,

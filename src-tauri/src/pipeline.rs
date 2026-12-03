@@ -3961,6 +3961,7 @@ impl PipelineHandle {
                 String::new()
             },
             polish_custom_prompt: config.polish_custom_prompt.clone(),
+            dictation_prompt: config.dictation_prompt.clone(),
             translate_enabled: config.translate_enabled,
             target_lang: voice_intent
                 .translation_target(&config.translation.active_target)

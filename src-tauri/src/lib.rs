@@ -2413,6 +2413,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::llm::get_default_dictation_prompt,
             usage::get_model_usage,
             pending_transcript::dismiss_pending_transcript,
             history_sync_commands::get_history_sync_consent_status,

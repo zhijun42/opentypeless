@@ -57,6 +57,7 @@ fn practice_configuration(
     if options.mode != PracticeMode::Dictate {
         config.polish_enabled = true;
         config.polish_custom_prompt.clear();
+        config.dictation_prompt.clear();
         config.polish_style = "minimal".into();
     }
     if options.mode == PracticeMode::Translate || options.ask_action == PracticeAskAction::Translate
@@ -512,6 +513,7 @@ fn polish_request(
         mapped_scene_prompt: String::new(),
         active_scene_prompt: String::new(),
         polish_custom_prompt: config.polish_custom_prompt.clone(),
+        dictation_prompt: config.dictation_prompt.clone(),
         translate_enabled: false,
         target_lang: String::new(),
         selected_text: None,

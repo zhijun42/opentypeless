@@ -235,6 +235,7 @@ export interface AppConfig {
   voice_routing_flags: VoiceRoutingFlags
   polish_style: PolishStyle
   polish_custom_prompt: string
+  dictation_prompt: string
   polish_chinese_script: PolishChineseScript
   language_variants: LanguageVariants
   custom_scenes: CustomScene[]
@@ -877,6 +878,7 @@ const defaultConfig: AppConfig = {
   },
   polish_style: 'clean',
   polish_custom_prompt: '',
+  dictation_prompt: '',
   polish_chinese_script: 'preserve',
   language_variants: {},
   custom_scenes: [],

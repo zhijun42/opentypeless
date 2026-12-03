@@ -553,6 +553,7 @@ pub struct AppConfig {
     pub voice_routing_flags: crate::voice_intent::VoiceRoutingFlags,
     pub polish_style: String,
     pub polish_custom_prompt: String,
+    pub dictation_prompt: String,
     pub polish_chinese_script: String,
     pub language_variants: std::collections::BTreeMap<String, String>,
     pub custom_scenes: Vec<CustomScene>,
@@ -621,6 +622,7 @@ impl Default for AppConfig {
             voice_routing_flags: crate::voice_intent::VoiceRoutingFlags::default(),
             polish_style: "clean".to_string(),
             polish_custom_prompt: String::new(),
+            dictation_prompt: String::new(),
             polish_chinese_script: "preserve".to_string(),
             language_variants: std::collections::BTreeMap::new(),
             custom_scenes: Vec::new(),
@@ -785,6 +787,10 @@ impl AppConfig {
         }
         self.polish_style = normalize_polish_style(&self.polish_style).to_string();
         self.polish_custom_prompt = sanitize_polish_custom_prompt(&self.polish_custom_prompt);
+        self.dictation_prompt = sanitize_scene_string(
+            &self.dictation_prompt,
+            crate::llm::prompt::DICTATION_PROMPT_MAX_CHARS,
+        );
         self.polish_chinese_script = "preserve".to_string();
         crate::language_variants::normalize(&mut self.language_variants);
         self.personalization.normalize();

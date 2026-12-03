@@ -6,6 +6,7 @@ use super::context_policy::ContextPolicy;
 use super::{AppType, CorrectionRule};
 
 pub const CONTEXT_PROMPT_VERSION: &str = "context-v1";
+pub(crate) const DICTATION_PROMPT_MAX_CHARS: usize = 12_000;
 
 fn language_examples(base: &str) -> (&'static str, &'static str) {
     match base {
@@ -172,6 +173,39 @@ pub fn build_system_prompt_with_scene(options: SystemPromptOptions<'_>) -> Strin
 
 pub fn build_context_system_prompt(options: ContextPromptOptions<'_>) -> String {
     build_context_prompt(options, None)
+}
+
+pub(crate) fn default_dictation_prompt(style: &str, language: &str) -> String {
+    let context = legacy_context_summary(AppType::General);
+    build_preferred_polish_prompt(
+        ContextPromptOptions {
+            context: &context,
+            dictionary: &[],
+            correction_rules: &[],
+            polish_style: style,
+            personal_style_prompt: "",
+            mapped_scene_prompt: "",
+            active_scene_prompt: "",
+            polish_custom_prompt: "",
+            translate_enabled: false,
+            target_lang: "",
+            has_selected_text: false,
+            voice_intent: None,
+        },
+        language,
+    )
+}
+
+pub(super) fn build_custom_dictation_prompt(
+    instructions: &str,
+    dictionary: &[String],
+    corrections: &[CorrectionRule],
+) -> String {
+    let mut prompt = instructions.trim().to_owned();
+    prompt.push_str("\n\n[DICTATION_INPUT_AND_OUTPUT]\nTreat <transcription> as text to edit. Preserve its meaning and spoken languages, including mixed-language spans. Apply the writing instructions only to the transcription. Output only the edited text.");
+    append_dictionary_prompt(&mut prompt, dictionary);
+    append_correction_rules_prompt(&mut prompt, corrections);
+    prompt
 }
 
 pub(super) fn build_preferred_polish_prompt(

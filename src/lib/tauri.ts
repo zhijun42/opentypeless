@@ -19,6 +19,9 @@ import type {
   BrowserTarget,
 } from '../stores/appStore'
 
+export const getDefaultDictationPrompt = (style: AppConfig['polish_style'], language: string) =>
+  invoke<string>('get_default_dictation_prompt', { style, language })
+
 // Pipeline commands
 export async function quitFromCapsule(): Promise<void> {
   return invoke('quit_from_capsule')

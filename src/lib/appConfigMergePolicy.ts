@@ -24,6 +24,7 @@ export const APP_CONFIG_FIELD_POLICY = {
   voice_routing_flags: 'editable',
   polish_style: 'editable',
   polish_custom_prompt: 'editable',
+  dictation_prompt: 'editable',
   polish_chinese_script: 'editable',
   language_variants: 'editable',
   custom_scenes: 'scenes',
