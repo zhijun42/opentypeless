@@ -57,6 +57,7 @@ vi.mock('react-i18next', () => ({
         'app.name': 'OpenTypeless',
         'app.tagline': 'AI Voice Input',
         'nav.home': 'Home',
+        'usage.title': 'Usage',
         'nav.ask': 'Ask',
         'nav.settings': 'Settings',
         'nav.history': 'History',
@@ -121,7 +122,7 @@ describe('MainLayout', () => {
     expect(screen.getByRole('button', { name: 'Account' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument()
   })
-  it('shows Home, History, Dictionary and Models as the primary pages', () => {
+  it('includes Usage in the primary navigation', () => {
     render(
       <MainLayout>
         <div>content</div>
@@ -133,7 +134,7 @@ describe('MainLayout', () => {
       within(nav)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toEqual(['Home', 'Models', 'History', 'Personalization', 'Dictionary'])
+    ).toEqual(['Home', 'Models', 'History', 'Usage', 'Personalization', 'Dictionary'])
   })
 
   it('opens Settings, Account and Help as overlays from the sidebar footer', () => {

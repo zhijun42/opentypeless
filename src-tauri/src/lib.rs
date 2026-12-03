@@ -58,6 +58,7 @@ mod system_input_recovery;
 pub mod tray;
 mod update_archive;
 mod update_install_request;
+mod usage;
 pub mod voice_intent;
 mod voice_operation;
 mod window_state;
@@ -2104,6 +2105,11 @@ pub fn run() {
             // Initialize data directory and database
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
+            if let Err(error) =
+                usage::initialize(app_handle.clone(), &data_dir.join("model-usage.db"))
+            {
+                tracing::warn!("Model usage storage is unavailable: {error}");
+            }
             let db_path = data_dir.join("opentypeless.db");
 
             // Initialize stores
@@ -2406,6 +2412,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            usage::get_model_usage,
             history_sync_commands::get_history_sync_consent_status,
             history_sync_commands::get_history_sync_session_epoch,
             history_sync_commands::get_history_sync_consent_view,

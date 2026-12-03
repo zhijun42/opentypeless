@@ -1,10 +1,17 @@
 import { useState, useEffect, useCallback } from 'react'
 
-export type Page = 'home' | 'history' | 'personalization' | 'dictionary' | 'models'
+export type Page = 'home' | 'history' | 'personalization' | 'dictionary' | 'models' | 'usage'
 export type Modal = 'settings' | 'account' | 'upgrade'
 export type Route = Page | Modal
 
-const PAGES: readonly string[] = ['home', 'history', 'personalization', 'dictionary', 'models']
+const PAGES: readonly string[] = [
+  'home',
+  'history',
+  'personalization',
+  'dictionary',
+  'models',
+  'usage',
+]
 const MODALS: readonly string[] = ['settings', 'account', 'upgrade']
 
 export interface AppLocation {

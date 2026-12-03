@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import en from '../locales/en.json'
 import { personalizationMessages } from '../personalization'
 import { onboardingPracticeMessages } from '../onboardingPractice'
+import { usageMessages } from '../usage'
 
 function literalMessageKeys(text: string, filename: string): string[] {
   const source = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true)
@@ -60,6 +61,7 @@ function messageExists(key: string): boolean {
         ...en,
         onboarding: { ...en.onboarding, desktopPractice: onboardingPracticeMessages.en },
         personalization: personalizationMessages.en,
+        usage: usageMessages.en,
       },
     )
   return [key, `${key}_one`, `${key}_other`].some(

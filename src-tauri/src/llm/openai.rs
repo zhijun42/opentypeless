@@ -67,6 +67,12 @@ impl LlmProvider for OpenAiProvider {
             config.temperature,
             on_chunk.is_some(),
         );
+        let expect_usage_tail = on_chunk.is_some()
+            && config.provider == "qwen"
+            && protocol::is_dashscope_endpoint(&config.base_url);
+        if expect_usage_tail {
+            body["stream_options"] = serde_json::json!({"include_usage": true});
+        }
 
         // GLM-4.7/4.5/5 default to thinking mode, but without explicitly enabling it
         // the API may return content in reasoning_content only, leaving content empty.
@@ -191,6 +197,7 @@ impl LlmProvider for OpenAiProvider {
             let mut decoder = super::sse::SseDecoder::new(8 * 1024 * 1024);
             let mut stream_done = false;
             let mut completion_seen = false;
+            let mut tokens = crate::usage::Tokens::default();
             while !stream_done {
                 let Some(chunk) = stream.next().await else {
                     break;
@@ -216,6 +223,14 @@ impl LlmProvider for OpenAiProvider {
                         .map_err(|_| AppError::Config("Invalid LLM stream event".to_string()))?;
                     {
                         let v = parsed;
+                        let usage = if api_kind == protocol::LlmApiKind::AnthropicMessages
+                            && v["type"] == "message_start"
+                        {
+                            &v["message"]["usage"]
+                        } else {
+                            &v["usage"]
+                        };
+                        tokens.accumulate(usage);
                         if api_kind == protocol::LlmApiKind::OpenAiCompatible
                             && v["choices"][0]["finish_reason"].as_str() == Some("stop")
                         {
@@ -247,7 +262,8 @@ impl LlmProvider for OpenAiProvider {
                                 reasoning_text.push_str(&rc);
                             }
                         }
-                        stream_done = event.done || completion_seen;
+                        stream_done = event.done
+                            || (completion_seen && (!expect_usage_tail || usage.is_object()));
                         if stream_done {
                             break;
                         }
@@ -285,6 +301,7 @@ impl LlmProvider for OpenAiProvider {
                 callback(&tail);
             }
             ensure_polish_answer(&full_text)?;
+            crate::usage::record_llm(&config.provider, &config.model, &config.base_url, tokens);
 
             let polished_text = req.finalize_polish(&full_text);
             if check_language {
@@ -294,6 +311,9 @@ impl LlmProvider for OpenAiProvider {
         } else {
             // Non-streaming mode
             let v = read_polish_response(response).await?;
+            let mut tokens = crate::usage::Tokens::default();
+            tokens.accumulate(&v["usage"]);
+            crate::usage::record_llm(&config.provider, &config.model, &config.base_url, tokens);
             if let Some(error) = protocol::response_completion_error(api_kind, &v) {
                 return Err(AppError::Config(error.to_string()));
             }

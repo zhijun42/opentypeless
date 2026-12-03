@@ -166,6 +166,21 @@ export async function getConfig(): Promise<AppConfig> {
   return invoke('get_config')
 }
 
+export interface ModelUsageDay {
+  day: string
+  service: 'asr' | 'llm'
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  audioMs: number
+  costNanos: number
+  unpriced: number
+}
+
+export function getModelUsage(startDay: string, endDay: string): Promise<ModelUsageDay[]> {
+  return invoke('get_model_usage', { startDay, endDay })
+}
+
 export async function getConfigCommit(
   signal?: AbortSignal,
 ): Promise<import('./configCommit').ConfigCommit<AppConfig>> {

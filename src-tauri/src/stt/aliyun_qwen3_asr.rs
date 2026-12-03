@@ -40,6 +40,9 @@ pub struct AliyunQwen3AsrProvider {
     pending_audio: Vec<u8>,
     completed_item_ids: HashSet<String>,
     url_override: Option<String>,
+    submitted_bytes: u64,
+    sample_rate: u32,
+    region: String,
 }
 
 impl Default for AliyunQwen3AsrProvider {
@@ -55,6 +58,9 @@ impl AliyunQwen3AsrProvider {
             pending_audio: Vec::with_capacity(AUDIO_CHUNK_BYTES),
             completed_item_ids: HashSet::new(),
             url_override: None,
+            submitted_bytes: 0,
+            sample_rate: 16_000,
+            region: ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND.into(),
         }
     }
 
@@ -145,7 +151,15 @@ impl AliyunQwen3AsrProvider {
                 "audio": STANDARD.encode(audio),
             }),
         )
-        .await
+        .await?;
+        self.submitted_bytes += audio.len() as u64;
+        Ok(())
+    }
+
+    fn record_audio_usage(&mut self) {
+        let bytes = std::mem::take(&mut self.submitted_bytes);
+        let audio_ms = bytes.saturating_mul(1_000) / (2 * u64::from(self.sample_rate));
+        crate::usage::record_asr(&self.region, audio_ms);
     }
 
     async fn flush_pending_audio(&mut self) -> Result<(), AppError> {
@@ -281,6 +295,12 @@ fn map_connect_error(error: WsError) -> AppError {
     }
 }
 
+impl Drop for AliyunQwen3AsrProvider {
+    fn drop(&mut self) {
+        self.record_audio_usage();
+    }
+}
+
 #[async_trait]
 impl SttProvider for AliyunQwen3AsrProvider {
     async fn connect(&mut self, config: &SttConfig) -> Result<(), AppError> {
@@ -290,6 +310,13 @@ impl SttProvider for AliyunQwen3AsrProvider {
             ));
         }
 
+        self.record_audio_usage();
+        self.sample_rate = config.sample_rate.max(1);
+        self.region = config
+            .provider_region
+            .as_deref()
+            .unwrap_or(ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND)
+            .to_owned();
         let request =
             self.build_request(config.api_key.trim(), config.provider_region.as_deref())?;
         let (ws, _) = connect_async(request).await.map_err(map_connect_error)?;
@@ -345,6 +372,7 @@ impl SttProvider for AliyunQwen3AsrProvider {
 
     async fn disconnect(&mut self) -> Result<Option<String>, AppError> {
         self.flush_pending_audio().await?;
+        self.record_audio_usage();
         let Some(mut ws) = self.ws.take() else {
             return Ok(None);
         };

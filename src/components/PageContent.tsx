@@ -13,6 +13,9 @@ const ModelsPage = lazy(() =>
 const PersonalizationPage = lazy(() =>
   import('./PersonalizationPage').then((module) => ({ default: module.PersonalizationPage })),
 )
+const UsagePage = lazy(() =>
+  import('./UsagePage').then((module) => ({ default: module.UsagePage })),
+)
 
 export function PageContent({ page }: { page: Page }) {
   const { t } = useTranslation()
@@ -35,6 +38,8 @@ function ResolvedPage({ page }: { page: Page }) {
       return <HomePage />
     case 'history':
       return <History />
+    case 'usage':
+      return <UsagePage />
     case 'dictionary':
       return <DictionaryPage />
     case 'models':

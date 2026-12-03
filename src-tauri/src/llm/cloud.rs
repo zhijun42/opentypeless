@@ -323,6 +323,7 @@ impl LlmProvider for CloudLlmProvider {
             let check_language = req.checks_chinese_preservation();
             let mut full_text = String::new();
             let mut typography = super::typography::Typography::default();
+            let mut tokens = crate::usage::Tokens::default();
             let mut stream = response.bytes_stream();
             let mut decoder = super::sse::SseDecoder::new(MAX_CLOUD_STREAM_BYTES);
             let mut completed = false;
@@ -344,6 +345,7 @@ impl LlmProvider for CloudLlmProvider {
                     let value = serde_json::from_str::<serde_json::Value>(&data).map_err(|_| {
                         AppError::Config("Invalid cloud LLM stream event".to_string())
                     })?;
+                    tokens.accumulate(&value["usage"]);
                     let event = protocol::parse_stream_event(
                         protocol::LlmApiKind::OpenAiCompatible,
                         &value,
@@ -375,6 +377,7 @@ impl LlmProvider for CloudLlmProvider {
             if !check_language && !tail.is_empty() {
                 callback(&tail);
             }
+            crate::usage::record_llm(&config.provider, &config.model, &config.base_url, tokens);
             let polished_text = req.finalize_polish(&full_text);
             if check_language {
                 callback(&polished_text);
@@ -382,6 +385,9 @@ impl LlmProvider for CloudLlmProvider {
             Ok(PolishResponse { polished_text })
         } else {
             let v = read_cloud_response(response, &config.api_key).await?;
+            let mut tokens = crate::usage::Tokens::default();
+            tokens.accumulate(&v["usage"]);
+            crate::usage::record_llm(&config.provider, &config.model, &config.base_url, tokens);
             let text = v["text"]
                 .as_str()
                 .or_else(|| v["choices"][0]["message"]["content"].as_str())

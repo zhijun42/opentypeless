@@ -12,6 +12,7 @@ import ru from './locales/ru.json'
 import it from './locales/it.json'
 import { personalizationMessages } from './personalization'
 import { onboardingPracticeMessages } from './onboardingPractice'
+import { usageMessages } from './usage'
 
 function cachedLanguage(): string {
   try {
@@ -30,6 +31,7 @@ i18n.use(initReactI18next).init({
         ...en,
         onboarding: { ...en.onboarding, desktopPractice: onboardingPracticeMessages.en },
         personalization: personalizationMessages.en,
+        usage: usageMessages.en,
       },
     },
     zh: {
@@ -37,6 +39,7 @@ i18n.use(initReactI18next).init({
         ...zh,
         onboarding: { ...zh.onboarding, desktopPractice: onboardingPracticeMessages.zh },
         personalization: personalizationMessages.zh,
+        usage: usageMessages.zh,
       },
     },
     ja: {

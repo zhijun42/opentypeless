@@ -145,11 +145,14 @@ pub async fn test_llm_connection<R: tauri::Runtime>(
     if !resp.status().is_success() {
         return Err(benchmark_error_message(resp, &api_key).await);
     }
-    validate_model_probe_response(resp).await?;
+    let tokens = validate_model_probe_response(resp).await?;
+    crate::usage::record_llm(&provider, &model, &base_url, tokens);
     Ok(true)
 }
 
-async fn validate_model_probe_response(response: reqwest::Response) -> Result<(), String> {
+async fn validate_model_probe_response(
+    response: reqwest::Response,
+) -> Result<crate::usage::Tokens, String> {
     let bytes = crate::cloud_request::read_response_with_limit(response, 65536)
         .await
         .map_err(|error| error.to_string())?;
@@ -177,7 +180,9 @@ async fn validate_model_probe_response(response: reqwest::Response) -> Result<()
     if !compatible && !anthropic {
         return Err("Invalid model probe response".to_string());
     }
-    Ok(())
+    let mut tokens = crate::usage::Tokens::default();
+    tokens.accumulate(&body["usage"]);
+    Ok(tokens)
 }
 
 fn build_fetch_models_request(
@@ -1043,7 +1048,8 @@ pub async fn bench_llm_connection<R: tauri::Runtime>(
         return Err(benchmark_error_message(resp, &api_key).await);
     }
 
-    validate_model_probe_response(resp).await?;
+    let tokens = validate_model_probe_response(resp).await?;
+    crate::usage::record_llm(&provider, &model, &base_url, tokens);
     Ok(elapsed)
 }
 

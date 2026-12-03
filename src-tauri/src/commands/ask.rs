@@ -1511,6 +1511,14 @@ async fn ask_via_byok(
 
     let body: serde_json::Value =
         serde_json::from_slice(&response_bytes).map_err(|_| "Invalid LLM response".to_string())?;
+    let mut tokens = crate::usage::Tokens::default();
+    tokens.accumulate(&body["usage"]);
+    crate::usage::record_llm(
+        &config.llm_provider,
+        &config.llm_model,
+        &config.llm_base_url,
+        tokens,
+    );
     parse_byok_ask_answer(api_kind, &body)
 }
 
