@@ -202,11 +202,22 @@ struct AutoStartSyncOutcome {
 /// Shows or hides the Dock icon; the menu-bar icon and windows keep working either way.
 pub fn apply_dock_visibility(app: &tauri::AppHandle, visible: bool) {
     #[cfg(target_os = "macos")]
-    if let Err(error) = app.set_dock_visibility(visible) {
-        tracing::warn!("Failed to set Dock visibility: {error}");
+    {
+        if let Err(error) = app.set_activation_policy(dock_activation_policy(visible)) {
+            tracing::warn!("Failed to set Dock visibility: {error}");
+        }
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (app, visible);
+}
+
+#[cfg(target_os = "macos")]
+fn dock_activation_policy(visible: bool) -> tauri::ActivationPolicy {
+    if visible {
+        tauri::ActivationPolicy::Regular
+    } else {
+        tauri::ActivationPolicy::Accessory
+    }
 }
 
 fn reconcile_auto_start_preference(
@@ -284,6 +295,14 @@ fn should_restore_main_window_on_reopen(_has_visible_windows: bool) -> bool {
     true
 }
 
+fn should_show_main_window_at_start(
+    start_minimized: bool,
+    started_at_login: bool,
+    shortcut_launch: bool,
+) -> bool {
+    !shortcut_launch && (!started_at_login || !start_minimized)
+}
+
 fn show_main_window_at(app: &tauri::AppHandle, hash: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("navigate", hash);
@@ -299,6 +318,48 @@ fn restore_main_window(app: &tauri::AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        {
+            let main_window = window.clone();
+            let _ =
+                window.run_on_main_thread(move || raise_main_window_on_active_space(&main_window));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn raise_main_window_on_active_space(window: &tauri::WebviewWindow) {
+    use objc2::{
+        msg_send,
+        runtime::{AnyClass, AnyObject},
+        sel,
+    };
+
+    let Ok(native) = window.ns_window() else {
+        return;
+    };
+    let Some(application_class) = AnyClass::get("NSApplication") else {
+        return;
+    };
+    let native = native.cast::<AnyObject>();
+    if native.is_null() {
+        return;
+    }
+    unsafe {
+        let application: *mut AnyObject = msg_send![application_class, sharedApplication];
+        if application.is_null() {
+            return;
+        }
+        // An explicit reopen should bring the normal window to this Space.
+        let behavior: usize = msg_send![native, collectionBehavior];
+        let _: () = msg_send![native, setCollectionBehavior: (behavior & !1_usize) | 2_usize];
+        let _: () = msg_send![native, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+        let can_activate: bool = msg_send![application, respondsToSelector: sel!(activate)];
+        if can_activate {
+            let _: () = msg_send![application, activate];
+        } else {
+            let _: () = msg_send![application, activateIgnoringOtherApps: true];
+        }
     }
 }
 
@@ -1136,6 +1197,14 @@ mod tests {
     #[test]
     fn dock_reopen_restores_main_window_even_when_capsule_is_visible() {
         assert!(should_restore_main_window_on_reopen(true));
+    }
+
+    #[test]
+    fn interactive_launch_shows_the_main_window_even_when_login_launch_is_minimized() {
+        assert!(should_show_main_window_at_start(true, false, false));
+        assert!(!should_show_main_window_at_start(true, true, false));
+        assert!(should_show_main_window_at_start(false, true, false));
+        assert!(!should_show_main_window_at_start(false, false, true));
     }
 
     #[test]
@@ -1997,7 +2066,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            None,
+            Some(vec!["--autostart"]),
         ))
         .plugin(tauri_plugin_process::init())
         .manage(update_install_request::UpdateInstallRequests::default())
@@ -2111,7 +2180,8 @@ pub fn run() {
             app.manage(CloseToTrayCache(Arc::new(Mutex::new(
                 initial_config.close_to_tray,
             ))));
-            apply_dock_visibility(app.handle(), initial_config.show_in_dock);
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(dock_activation_policy(initial_config.show_in_dock));
             escape_cancel::install(&app_handle);
             // Register global shortcut from config
             let handler = hotkey::build_shortcut_handler(app_handle.clone());
@@ -2242,6 +2312,8 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            #[cfg(target_os = "macos")]
+            tray.set_visible(false)?;
 
             app.manage(TrayHandle {
                 tray: Mutex::new(tray),
@@ -2305,12 +2377,15 @@ pub fn run() {
                 attach_ask_window_close_handler(app.handle(), &ask_window);
             }
 
-            // Start minimized: only show window if not configured to start minimized
-            if !initial_config.start_minimized {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+            let startup_args = std::env::args().collect::<Vec<_>>();
+            let startup_action = parse_cli_action(&startup_args);
+            let started_at_login = startup_args.iter().any(|arg| arg == "--autostart");
+            if should_show_main_window_at_start(
+                initial_config.start_minimized,
+                started_at_login,
+                startup_action.is_some(),
+            ) {
+                restore_main_window(app.handle());
             }
 
             tracing::info!("OpenTypeless started");
@@ -2324,8 +2399,7 @@ pub fn run() {
                 pipeline.pre_warm().await;
             });
 
-            let startup_args = std::env::args().collect::<Vec<_>>();
-            if let Some(action) = parse_cli_action(&startup_args) {
+            if let Some(action) = startup_action {
                 dispatch_cli_action(&app_handle, action);
             }
 

@@ -657,7 +657,7 @@ impl Default for AppConfig {
             microphone_device: String::new(),
             interaction_sounds: true,
             mute_background_audio: false,
-            show_in_dock: true,
+            show_in_dock: !cfg!(target_os = "macos"),
             save_recording_audio: true,
             auto_learn_dictionary: true,
         }
@@ -6954,7 +6954,7 @@ mod tests {
         assert!(!migrated.mute_background_audio);
         assert!(migrated.microphone_device.is_empty());
         assert!(migrated.language_variants.is_empty());
-        assert!(migrated.show_in_dock);
+        assert_eq!(migrated.show_in_dock, AppConfig::default().show_in_dock);
         let reopened = AppConfig::from_stored_value(serialized.clone()).unwrap();
         assert_eq!(serde_json::to_value(reopened).unwrap(), serialized);
     }

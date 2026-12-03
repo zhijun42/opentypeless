@@ -252,10 +252,7 @@ export function GeneralPane() {
           </div>
         </SettingsRow>
         {isMac && (
-          <SettingsRow
-            title={t('generalPane.showInDock')}
-            description={t('generalPane.showInDockDesc')}
-          >
+          <SettingsRow title={t('generalPane.showInDock')}>
             <div className="flex justify-end">
               <Toggle
                 ariaLabel={t('generalPane.showInDock')}

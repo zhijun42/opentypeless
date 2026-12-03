@@ -65,7 +65,7 @@ describe('release version wiring', () => {
   it('uses the arm64-only development override through the package build entry', () => {
     expect(packageJson.scripts).toHaveProperty(
       'build:mac-dev',
-      'tauri build --debug --target aarch64-apple-darwin --bundles app --no-sign --ci --config src-tauri/tauri.macos-arm64-dev.conf.json -- --locked --offline',
+      'tauri build --debug --target aarch64-apple-darwin --bundles app --no-sign --ci --config src-tauri/tauri.macos-arm64-dev.conf.json -- --locked --offline && bash scripts/install-macos-dev-app.sh',
     )
   })
 

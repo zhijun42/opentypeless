@@ -926,7 +926,7 @@ const defaultConfig: AppConfig = {
   microphone_device: '',
   interaction_sounds: true,
   mute_background_audio: true,
-  show_in_dock: true,
+  show_in_dock: !isMacPlatform(),
   save_recording_audio: true,
   auto_learn_dictionary: true,
 }
