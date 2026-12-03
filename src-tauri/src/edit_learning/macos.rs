@@ -36,6 +36,8 @@ extern "C" {
     ) -> AxError;
     fn AXUIElementGetPid(element: AxUiElementRef, pid: *mut i32) -> AxError;
     fn AXUIElementSetMessagingTimeout(element: AxUiElementRef, timeout: f32) -> AxError;
+    fn AXValueGetTypeID() -> usize;
+    fn AXValueGetValue(value: CfTypeRef, value_type: u32, data: *mut c_void) -> bool;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -276,6 +278,32 @@ pub(crate) fn focused_field_identity(expected_pid: u32) -> Option<u64> {
         return None;
     }
     Some(unsafe { CFHash(focused.as_ptr()) } as u64)
+}
+
+pub(crate) fn focused_field_has_selected_range(identity: u64) -> bool {
+    let Some(system) = Owned::new(unsafe { AXUIElementCreateSystemWide() }) else {
+        return false;
+    };
+    unsafe { AXUIElementSetMessagingTimeout(system.as_ptr(), AX_MESSAGING_TIMEOUT_SECONDS) };
+    let Some(focused) = copy_attribute(system.as_ptr(), "AXFocusedUIElement") else {
+        return false;
+    };
+    if unsafe { CFHash(focused.as_ptr()) } as u64 != identity {
+        return true;
+    }
+    let Some(value) = copy_attribute(focused.as_ptr(), "AXSelectedTextRange") else {
+        return false;
+    };
+    if unsafe { CFGetTypeID(value.as_ptr()) != AXValueGetTypeID() } {
+        return false;
+    }
+    let mut range = CfRange {
+        location: 0,
+        length: 0,
+    };
+    // kAXValueCFRangeType = 4. Reading the range avoids fetching any selected text.
+    (unsafe { AXValueGetValue(value.as_ptr(), 4, (&mut range as *mut CfRange).cast()) })
+        && range.length > 0
 }
 
 fn selection_attribute_allows_copy(status: AxError) -> Result<bool, ()> {

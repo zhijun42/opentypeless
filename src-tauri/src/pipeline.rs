@@ -1173,6 +1173,9 @@ fn merge_execution_output_metadata(
     if execution.status.is_none() {
         return execution;
     }
+    if output.as_ref().and_then(|entry| entry.status.as_deref()) == Some("partial") {
+        execution.status = Some("partial".into());
+    }
     if let Some(details) = output.and_then(|metadata| metadata.error) {
         execution.error = Some(match execution.error {
             Some(reason) => format!("{reason}; {details}"),
@@ -1197,6 +1200,23 @@ fn history_output_metadata_with_prior_error(
         None => format!("{prior_error}; output raw text"),
     });
     metadata
+}
+
+fn pending_dictation_needed(outcome: &PolishTextOutcome) -> bool {
+    use crate::voice_intent::executor::VoiceExecutionFallbackReason::{
+        FocusRestoreFailed, OutputFailed, TargetChanged,
+    };
+
+    match outcome.history_output_status.as_deref() {
+        Some("clipboard_fallback" | "failed") => true,
+        Some("fallback") => outcome.voice_execution.as_ref().is_some_and(|execution| {
+            matches!(
+                execution.fallback_reason,
+                Some(FocusRestoreFailed | OutputFailed | TargetChanged)
+            )
+        }),
+        _ => false,
+    }
 }
 
 /// True when the dictation ended up typed into the focused field, so the user may correct it.
@@ -3106,7 +3126,17 @@ impl PipelineHandle {
                 .unwrap_or_else(|error| error.into_inner())
                 .as_ref()
                 .is_some_and(|config| config.insertion_strategy == "clipboardCopyOnly");
-            if let Some(target) = target.filter(|_| !copy_only) {
+            let plain_dictation = cfg!(target_os = "macos")
+                && *self
+                    .preloaded_voice_mode
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    == Some(crate::voice_intent::VoiceMode::Dictate)
+                && !*self
+                    .preloaded_edit_selection
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+            if let Some(target) = target.filter(|_| !copy_only && !plain_dictation) {
                 let detector = self.context_detector.clone();
                 let (sender, receiver) = tokio::sync::oneshot::channel();
                 let current_operation = operation.clone();
@@ -3517,6 +3547,13 @@ impl PipelineHandle {
                 .await;
             }
         }
+        if !operation.is_cancelled()
+            && voice_mode == crate::voice_intent::VoiceMode::Dictate
+            && config.insertion_strategy != "clipboardCopyOnly"
+            && pending_dictation_needed(&polish_outcome)
+        {
+            crate::pending_transcript::queue(&self.app_handle, &polish_outcome.final_text);
+        }
         let final_text = polish_outcome.final_text;
         let llm_elapsed = polish_outcome.llm_elapsed;
 
@@ -3698,6 +3735,18 @@ impl PipelineHandle {
             });
         let provider_plan =
             crate::voice_intent::plan_voice_provider_work(voice_mode, raw_text, &voice_intent);
+        let follows_focus = cfg!(target_os = "macos")
+            && voice_mode == crate::voice_intent::VoiceMode::Dictate
+            && voice_intent.placement == crate::voice_intent::VoiceOutputPlacement::InsertAtCursor;
+        let target_at_delivery = || {
+            if follows_focus {
+                self.context_detector
+                    .capture_current_output_target()
+                    .unwrap_or_default()
+            } else {
+                app_ctx.target_guard.clone()
+            }
+        };
         let Some(provider_text) = provider_plan.provider_input.as_deref() else {
             let message = "Search must bypass the language model and use the safe search executor.";
             let _ = self.app_handle.emit(
@@ -3767,12 +3816,13 @@ impl PipelineHandle {
 
             // No polishing — output raw text directly
             let formatted = llm::normalize_text(provider_text);
+            let target = target_at_delivery();
             let output_result = self
                 .output_text(
                     operation,
                     &formatted,
                     &app_ctx.profile.app_label,
-                    &app_ctx.target_guard,
+                    &target,
                     config,
                 )
                 .await;
@@ -3818,8 +3868,7 @@ impl PipelineHandle {
         };
         let provider = llm::create_provider(&config.llm_provider, Some(self.shared_client.clone()));
 
-        let streaming_strategy = provider_plan
-            .allow_streaming
+        let streaming_strategy = (provider_plan.allow_streaming && !follows_focus)
             .then(|| streaming_insert_strategy_for_runtime(config, selected_text.as_deref()))
             .flatten();
         let mut streaming_worker = streaming_strategy.map(|strategy| {
@@ -4177,13 +4226,14 @@ impl PipelineHandle {
                 } else {
                     selected_text_has_content(selected_text_for_execution.as_deref())
                 };
+                let target = target_at_delivery();
                 let mut backend = PipelineVoiceExecutionBackend {
                     pipeline: self,
                     operation,
                     app_name: &app_ctx.profile.app_label,
                     question: raw_text,
                     intent_kind: voice_intent.kind,
-                    target_guard: &app_ctx.target_guard,
+                    target_guard: &target,
                     config,
                     already_copied: false,
                     output_metadata: None,
@@ -4193,9 +4243,10 @@ impl PipelineHandle {
                     crate::voice_intent::executor::VoiceExecutionRequest {
                         intent: &voice_intent,
                         generated_output: &response.polished_text,
-                        target_guard: &app_ctx.target_guard,
+                        target_guard: &target,
                         selected_text_available,
-                        restore_target_before_insert: provider_plan.restore_target_before_insert,
+                        restore_target_before_insert: !follows_focus
+                            && provider_plan.restore_target_before_insert,
                         flags: config.voice_routing_flags,
                     },
                     &mut backend,
@@ -4278,12 +4329,13 @@ impl PipelineHandle {
                     );
                 }
                 let formatted = llm::normalize_text(provider_text);
+                let target = target_at_delivery();
                 let output_result = self
                     .output_text(
                         operation,
                         &formatted,
                         &app_ctx.profile.app_label,
-                        &app_ctx.target_guard,
+                        &target,
                         config,
                     )
                     .await;
@@ -4680,6 +4732,7 @@ impl PipelineHandle {
 
         let configured_strategy =
             output::InsertionStrategy::from_config_value(&config.insertion_strategy);
+        let configured_strategy = output::strategy_for_target(configured_strategy, target_guard);
         let target_warning =
             if strategy_uses_automated_input(configured_strategy) {
                 match self.context_detector.observe_output_target_now(target_guard) {
@@ -4920,6 +4973,29 @@ impl PipelineHandle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_unsent_dictation_becomes_pending() {
+        for (status, expected) in [
+            ("clipboard_fallback", true),
+            ("failed", true),
+            ("partial", false),
+            ("inserted", false),
+            ("fallback", false),
+        ] {
+            let outcome = super::PolishTextOutcome::with_history_status(
+                "Test text".into(),
+                std::time::Duration::ZERO,
+                status,
+                "test",
+            );
+            assert_eq!(
+                super::pending_dictation_needed(&outcome),
+                expected,
+                "{status}"
+            );
+        }
+    }
+
     #[test]
     fn disabled_context_adaptation_resets_cloud_profile_and_override_together() {
         let source = include_str!("pipeline.rs");

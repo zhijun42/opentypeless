@@ -18,6 +18,8 @@ export const usageMessages = {
     excluded: '{{value}} calls had unavailable usage or pricing.',
     explanation: 'Estimates use published rates. Real-time speech is billed by audio duration.',
     empty: 'No usage recorded for this period.',
+    pendingTranscript: 'Transcript ready to insert',
+    pendingHint: 'Press {{shortcut}} in a text field to insert. Press Esc to discard.',
   },
   zh: {
     title: '用量',
@@ -38,5 +40,7 @@ export const usageMessages = {
     excluded: '有 {{value}} 次调用缺少用量或单价。',
     explanation: '费用按公开单价估算，实时语音识别按音频时长计费。',
     empty: '此期间没有用量记录。',
+    pendingTranscript: '转录文字待插入',
+    pendingHint: '在输入框按 {{shortcut}} 插入，按 Esc 丢弃。',
   },
 }

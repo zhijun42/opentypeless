@@ -15,6 +15,7 @@ export type CapsuleAlertKind =
   | 'previous_pending'
   | 'weak_network'
   | 'copy_last_transcript'
+  | 'pending_transcript'
   | 'transcript_cancelled'
   | 'ready'
   | 'last_minute'
@@ -51,6 +52,7 @@ export const ALERT_DURATION_MS: Record<CapsuleAlertKind, number | null> = {
   previous_pending: 5000,
   weak_network: null,
   copy_last_transcript: 999000,
+  pending_transcript: null,
   transcript_cancelled: 500,
   ready: null,
   last_minute: 5000,
@@ -113,6 +115,7 @@ let nextId = 1
 const alertTimers = new Map<number, ReturnType<typeof setTimeout>>()
 
 function alertPriority(kind: CapsuleAlertKind): number {
+  if (kind === 'pending_transcript') return 3
   if (kind === 'microphone_in_use') return 1
   if (kind === 'ask_anything') return 0
   if (kind === 'translating_to' || kind === 'weak_network') return 0
@@ -181,6 +184,7 @@ export const useCapsuleAlertStore = create<CapsuleAlertState>((set, get) => ({
   },
   dismiss: (kind) => {
     const queue = get().queue.filter((item) => {
+      if (kind === undefined && item.kind === 'pending_transcript') return true
       if (kind === undefined || item.kind === kind) {
         clearAlertTimer(item)
         return false

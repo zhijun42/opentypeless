@@ -224,6 +224,24 @@ pub struct OutputGuards {
     pub copy: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
+pub(crate) fn strategy_for_target(
+    strategy: InsertionStrategy,
+    target: &crate::app_detector::types::TargetAppGuard,
+) -> InsertionStrategy {
+    if cfg!(target_os = "macos")
+        && target.native_identity.as_deref() == Some("com.openai.codex")
+        && matches!(
+            strategy,
+            InsertionStrategy::Auto | InsertionStrategy::Keyboard
+        )
+    {
+        // The Codex web editor accepts a native paste even when it drops synthetic Unicode events.
+        InsertionStrategy::ClipboardPaste
+    } else {
+        strategy
+    }
+}
+
 pub async fn output_with_guard(
     app_handle: &tauri::AppHandle,
     text: &str,
@@ -236,7 +254,7 @@ pub async fn output_with_guard(
     let windows_sendinput =
         windows_sendinput::WindowsSendInputOutput::new(windows_sendinput_options);
     let clipboard_paste =
-        create_output_with_clipboard_options(OutputMode::Clipboard, app_handle, clipboard_options);
+        clipboard::ClipboardOutput::with_guard(clipboard_options, guards.insert.clone());
     let clipboard_copy = create_output_with_clipboard_options(
         OutputMode::Clipboard,
         app_handle,
@@ -251,7 +269,7 @@ pub async fn output_with_guard(
         strategy,
         &guarded::GuardedOutput::new(Box::new(keyboard), guards.insert.clone()),
         &guarded::GuardedOutput::new(Box::new(windows_sendinput), guards.insert.clone()),
-        &guarded::GuardedOutput::new(clipboard_paste, guards.insert),
+        &clipboard_paste,
         &guarded::GuardedOutput::new(clipboard_copy, guards.copy),
         clipboard_warning_for_platform(),
     )
@@ -524,6 +542,24 @@ fn insert_result_with_optional_warning(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn codex_uses_native_paste_without_overriding_copy_only() {
+        use super::{strategy_for_target, InsertionStrategy};
+        let codex = crate::app_detector::types::TargetAppGuard {
+            native_identity: Some("com.openai.codex".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            strategy_for_target(InsertionStrategy::Auto, &codex),
+            InsertionStrategy::ClipboardPaste
+        );
+        assert_eq!(
+            strategy_for_target(InsertionStrategy::ClipboardCopyOnly, &codex),
+            InsertionStrategy::ClipboardCopyOnly
+        );
+    }
+
     use super::*;
     use async_trait::async_trait;
 

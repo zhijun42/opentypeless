@@ -1,12 +1,14 @@
 import { useEffect, type RefObject } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useAppStore } from '../stores/appStore'
+import { useCapsuleAlertStore } from '../stores/capsuleAlertStore'
 
 const POLL_MS = 100
 
 export function useCapsuleClickThrough(rootRef: RefObject<HTMLElement | null>) {
   const idle = useAppStore((s) => s.pipelineState === 'idle' && s.pipelineError === null)
   const menuOpen = useAppStore((s) => s.translationTargetMenuOpen)
+  const pending = useCapsuleAlertStore((s) => s.alert?.kind === 'pending_transcript')
 
   useEffect(() => {
     let cancelled = false
@@ -65,9 +67,10 @@ export function useCapsuleClickThrough(rootRef: RefObject<HTMLElement | null>) {
             const overAction = Boolean(
               overContent && !overIdleBar && target?.closest('.capsule-round-button'),
             )
-            await setIgnore(!overContent || overIdleBar)
+            const overDismiss = Boolean(target?.closest('[data-pending-transcript-dismiss]'))
+            await setIgnore(pending ? !overDismiss : !overContent || overIdleBar)
             if (cancelled) return
-            await setCursor(overAction ? 'hand' : 'default')
+            await setCursor(overAction || overDismiss ? 'hand' : 'default')
           } catch {
             await setCursor('default')
             /* cursor APIs are unavailable on this platform; keep the window interactive */
@@ -85,5 +88,5 @@ export function useCapsuleClickThrough(rootRef: RefObject<HTMLElement | null>) {
       if (timer) window.clearTimeout(timer)
       resetCursor?.()
     }
-  }, [idle, menuOpen, rootRef])
+  }, [idle, menuOpen, pending, rootRef])
 }

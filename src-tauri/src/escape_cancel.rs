@@ -10,6 +10,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 pub struct EscapeCancel {
     recording: AtomicBool,
     dictation_pending: AtomicBool,
+    transcript_pending: AtomicBool,
     answer_visible: AtomicBool,
     answer_generation: AtomicU64,
     paused: AtomicBool,
@@ -74,6 +75,7 @@ pub fn install(app: &tauri::AppHandle) {
     app.manage(EscapeCancel {
         recording: AtomicBool::new(false),
         dictation_pending: AtomicBool::new(false),
+        transcript_pending: AtomicBool::new(false),
         answer_visible: AtomicBool::new(false),
         answer_generation: AtomicU64::new(0),
         paused: AtomicBool::new(false),
@@ -100,6 +102,7 @@ fn sync_registration(app: &tauri::AppHandle) {
     let want = wants_escape(
         state.recording.load(Ordering::SeqCst)
             || state.dictation_pending.load(Ordering::SeqCst)
+            || state.transcript_pending.load(Ordering::SeqCst)
             || state.answer_visible.load(Ordering::SeqCst),
         state.paused.load(Ordering::SeqCst),
     );
@@ -150,6 +153,13 @@ pub fn on_pipeline_changed(app: &tauri::AppHandle, pipeline: PipelineState) {
         state
             .dictation_pending
             .store(dictation_is_cancellable(pipeline), Ordering::SeqCst);
+        wake(app);
+    }
+}
+
+pub(crate) fn on_pending_transcript_changed(app: &tauri::AppHandle, pending: bool) {
+    if let Some(state) = app.try_state::<EscapeCancel>() {
+        state.transcript_pending.store(pending, Ordering::SeqCst);
         wake(app);
     }
 }
@@ -235,6 +245,7 @@ pub fn handle_shortcut(app: &tauri::AppHandle, shortcut: &Shortcut, state: Short
     let pipeline = app.state::<PipelineHandle>();
     let ask = app.state::<crate::commands::ask::AskDictationState>();
     let Some(target) = cancel_target(pipeline.current_state(), ask.is_busy()) else {
+        crate::pending_transcript::discard_on_escape();
         return true;
     };
     // Shown first so the stored take's Undo can attach to this alert.

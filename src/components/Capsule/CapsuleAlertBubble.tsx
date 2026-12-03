@@ -29,6 +29,7 @@ export function CapsuleAlertBubble() {
   const keys = useVoiceHotkeys()
 
   if (!alert || (alert.kind === 'shortcut_guide' && !keys.dictate?.trim())) return null
+  const pending = alert.kind === 'pending_transcript'
 
   return (
     <div
@@ -37,7 +38,7 @@ export function CapsuleAlertBubble() {
       data-capsule-alert={alert.kind}
       onPointerDown={(event) => event.stopPropagation()}
       onPointerUp={(event) => event.stopPropagation()}
-      className="pointer-events-auto mb-2 max-w-[440px]"
+      className={`${pending ? 'pointer-events-none' : 'pointer-events-auto'} mb-2 max-w-[440px]`}
     >
       {alert.kind === 'ask_anything' && <AskModeHint />}
       {alert.kind === 'scene_changed' && (
@@ -72,6 +73,29 @@ export function CapsuleAlertBubble() {
           text={alert.text ?? ''}
           onClose={() => useCapsuleAlertStore.getState().dismissById(alert.id)}
         />
+      )}
+      {pending && (
+        <div className="capsule-alert relative min-w-[320px] px-4 pb-3 pt-3 text-center">
+          <button
+            type="button"
+            aria-label={t('common.close')}
+            data-pending-transcript-dismiss=""
+            className="pointer-events-auto absolute right-2 top-2 grid h-6 w-6 cursor-pointer place-items-center rounded-full border-none bg-transparent text-white/60 hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              void invoke('dismiss_pending_transcript', { id: alert.entryId }).catch(() => {})
+            }}
+          >
+            <X size={14} />
+          </button>
+          <div className="flex justify-center gap-2 text-[14px] font-semibold">
+            <Info size={16} className="text-accent" />
+            {t('usage.pendingTranscript')}
+          </div>
+          <p className="mt-1 text-[13px] text-white/80">“{textPreview(alert.text ?? '', 48)}”</p>
+          <p className="mt-2 text-[11px] text-white/65">
+            {t('usage.pendingHint', { shortcut: keys.dictate })}
+          </p>
+        </div>
       )}
       {alert.kind === 'transcript_cancelled' && (
         <TranscriptCancelled alertId={alert.id} historyId={alert.entryId} />

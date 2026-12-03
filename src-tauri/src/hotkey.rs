@@ -1888,6 +1888,12 @@ pub(crate) fn handle_input_binding_event_at(
             ) {
                 return accepted;
             }
+            if crate::pending_transcript::handle_dictation_shortcut(
+                binding_id,
+                event_state == ShortcutState::Pressed,
+            ) {
+                return true;
+            }
 
             return handle_dictation_input(
                 &handle,

@@ -107,6 +107,28 @@ pub(crate) fn type_text(text: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+pub(crate) fn paste() -> Result<(), AppError> {
+    const V_KEY: u16 = 9;
+    const COMMAND_FLAG: u64 = 1 << 20;
+    let source = OwnedQuartzObject::new(unsafe { CGEventSourceCreate(-1) })?;
+    let down = OwnedQuartzObject::new(unsafe {
+        CGEventCreateKeyboardEvent(source.0, V_KEY, true).cast()
+    })?;
+    let up = OwnedQuartzObject::new(unsafe {
+        CGEventCreateKeyboardEvent(source.0, V_KEY, false).cast()
+    })?;
+    for event in [&down, &up] {
+        let event = event.0.cast_mut().cast();
+        unsafe {
+            CGEventSetIntegerValueField(event, 42, KEYBOARD_OUTPUT_MARKER);
+            CGEventSetIntegerValueField(event, 41, i64::from(std::process::id()));
+            CGEventSetFlags(event, COMMAND_FLAG);
+            CGEventPost(0, event);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

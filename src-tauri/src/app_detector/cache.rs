@@ -376,6 +376,19 @@ impl ContextDetectorHandle {
         self.observe_target_now(expected) == TargetObservation::Matched
     }
 
+    pub(crate) fn capture_current_output_target(&self) -> Option<TargetAppGuard> {
+        let target = self.source.target_identity()?;
+        let _field = target.focused_field?;
+        if target.is_empty() {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        if crate::edit_learning::macos::focused_field_has_selected_range(_field) {
+            return None;
+        }
+        (self.observe_output_target_now(&target) == TargetObservation::Matched).then_some(target)
+    }
+
     pub fn observe_output_target_now(&self, expected: &TargetAppGuard) -> TargetObservation {
         #[cfg(target_os = "macos")]
         if expected.focused_field.is_none() {

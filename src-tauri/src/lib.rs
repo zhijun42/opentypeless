@@ -36,6 +36,7 @@ pub mod native_hotkey;
 pub mod output;
 mod output_target_interaction;
 pub mod paste_last;
+mod pending_transcript;
 pub mod personalization;
 pub mod pipeline;
 pub mod platform;
@@ -2413,6 +2414,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             usage::get_model_usage,
+            pending_transcript::dismiss_pending_transcript,
             history_sync_commands::get_history_sync_consent_status,
             history_sync_commands::get_history_sync_session_epoch,
             history_sync_commands::get_history_sync_consent_view,

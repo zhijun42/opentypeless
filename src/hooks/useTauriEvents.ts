@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
-import { useAppStore } from '../stores/appStore'
+import { isMacPlatform, useAppStore } from '../stores/appStore'
 import { useAuthStore } from '../stores/authStore'
 import type {
   AppConfig,
@@ -345,10 +345,17 @@ export function useTauriEvents({ legacyConfigEvents = true } = {}) {
     addListener<InsertResult>('pipeline:insert_result', (result) => {
       setLastInsertResult(result)
       if (result.status === 'copiedFallback' || result.status === 'failed') {
-        const { polishedText, finalTranscript } = useAppStore.getState()
+        const { polishedText, finalTranscript, activeVoiceMode } = useAppStore.getState()
+        if (isMacPlatform() && activeVoiceMode === 'dictate') return
         const text = polishedText || finalTranscript
         if (text) useCapsuleAlertStore.getState().show('copy_last_transcript', text)
       }
+    })
+    addListener<{ id: number; text: string } | null>('transcript:pending', (pending) => {
+      const alerts = useCapsuleAlertStore.getState()
+      alerts.dismiss('copy_last_transcript')
+      if (pending) alerts.show('pending_transcript', pending.text, pending.id)
+      else alerts.dismiss('pending_transcript')
     })
     addListener<{ kind: CapsuleAlertKind; pressId?: unknown }>('capsule:alert', (payload) => {
       if (payload.kind === 'shortcut_guide') {
