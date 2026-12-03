@@ -1454,10 +1454,12 @@ impl PipelineHandle {
     /// Never waits on the main thread, so it may run under the voice-operation lock.
     fn publish_state(&self, new_state: PipelineState) {
         self.state.store(new_state.as_u8(), Ordering::SeqCst);
-        crate::audio::output_mute::on_recording_changed(
-            &self.app_handle,
-            new_state == PipelineState::Recording,
-        );
+        if !matches!(
+            new_state,
+            PipelineState::Preparing | PipelineState::Recording
+        ) {
+            crate::audio::output_mute::on_recording_changed(&self.app_handle, false);
+        }
         crate::escape_cancel::on_pipeline_changed(&self.app_handle, new_state);
         if new_state == PipelineState::Idle {
             crate::hotkey::recording_input_finished(&self.app_handle);
@@ -2204,6 +2206,15 @@ impl PipelineHandle {
             self.operations
                 .cancel(&operation, || self.publish_state(PipelineState::Idle));
             self.refresh_tray_state();
+            return Ok(());
+        }
+        if !self.operations.update_if_active(&operation, || {
+            crate::audio::output_mute::start_dictation_feedback(
+                &self.app_handle,
+                config_data.mute_background_audio,
+                config_data.interaction_sounds,
+            );
+        }) {
             return Ok(());
         }
         let learning_epoch = self

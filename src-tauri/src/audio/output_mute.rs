@@ -7,12 +7,15 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
 
-const MUTE_DELAY: Duration = Duration::from_millis(500);
+const ASK_MUTE_DELAY: Duration = Duration::from_millis(500);
 const MARKER_FILE: &str = "background-mute.marker";
+#[cfg(target_os = "macos")]
+const DUCK_MARKER_FILE: &str = "background-duck.json";
 
 #[derive(Default)]
 pub struct BackgroundMute {
     muted_by_us: AtomicBool,
+    ducked_by_us: AtomicBool,
     session: AtomicU64,
     recording: AtomicBool,
     command_lock: Mutex<()>,
@@ -43,7 +46,7 @@ impl BackgroundMute {
         if recording {
             return MuteAction::MuteAfterDelay(session);
         }
-        if self.muted_by_us.load(Ordering::SeqCst) {
+        if self.muted_by_us.load(Ordering::SeqCst) || self.ducked_by_us.load(Ordering::SeqCst) {
             MuteAction::Unmute
         } else {
             MuteAction::Nothing
@@ -60,6 +63,38 @@ impl BackgroundMute {
 
     fn release_claim(&self) {
         self.muted_by_us.store(false, Ordering::SeqCst);
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn active_session(&self, session: u64) -> bool {
+        self.recording.load(Ordering::SeqCst) && self.session.load(Ordering::SeqCst) == session
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn duck_with(&self, session: u64, duck: impl FnOnce() -> bool) {
+        let _guard = self
+            .command_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if self.active_session(session) && duck() {
+            self.ducked_by_us.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn restore_duck_with(&self, restore: impl FnOnce() -> bool) -> bool {
+        let _guard = self
+            .command_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if self.recording.load(Ordering::SeqCst) || !self.ducked_by_us.load(Ordering::SeqCst) {
+            return false;
+        }
+        if !restore() {
+            return false;
+        }
+        self.ducked_by_us.store(false, Ordering::SeqCst);
+        true
     }
 
     fn restore_with(&self, restore: impl FnOnce() -> bool) -> bool {
@@ -135,8 +170,10 @@ fn run_osascript(script: &str) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn system_output_muted() -> Option<bool> {
-    run_osascript("output muted of (get volume settings)")
-        .and_then(|value| parse_system_mute_query(&value))
+    super::macos_feedback::output_muted().or_else(|| {
+        run_osascript("output muted of (get volume settings)")
+            .and_then(|value| parse_system_mute_query(&value))
+    })
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -150,7 +187,8 @@ fn parse_system_mute_query(value: &str) -> Option<bool> {
 
 #[cfg(target_os = "macos")]
 fn set_system_output_muted(muted: bool) -> bool {
-    run_osascript(&format!("set volume output muted {muted}")).is_some()
+    super::macos_feedback::set_output_mute(muted)
+        || run_osascript(&format!("set volume output muted {muted}")).is_some()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -201,7 +239,7 @@ fn confirmed_unmute(
     clear_marker()
 }
 
-fn remove_restore_marker(path: &std::path::Path) -> bool {
+pub(super) fn remove_restore_marker(path: &std::path::Path) -> bool {
     match std::fs::remove_file(path) {
         Ok(()) => true,
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
@@ -210,13 +248,117 @@ fn remove_restore_marker(path: &std::path::Path) -> bool {
 
 /// Undo a mute left behind if the app quit or crashed mid-recording.
 pub fn restore_after_unclean_exit(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Some(path) = duck_marker_path(app) {
+        super::macos_feedback::restore_duck(&path);
+    }
     if marker_path(app).is_some_and(|path| path.exists()) {
         tracing::info!("Restoring system audio muted by a previous session");
         unmute_now(app);
     }
 }
 
-/// Called whenever the dictation or Ask pipeline changes state.
+#[cfg(target_os = "macos")]
+fn duck_marker_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join(DUCK_MARKER_FILE))
+}
+
+pub(crate) fn prepare_dictation_feedback() {
+    #[cfg(target_os = "macos")]
+    super::macos_feedback::prepare_start_cue();
+}
+
+pub(crate) fn start_dictation_feedback(app: &tauri::AppHandle, mute: bool, play_cue: bool) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, mute, play_cue);
+    #[cfg(target_os = "macos")]
+    {
+        if !mute && !play_cue {
+            return;
+        }
+        let Some(state) = app.try_state::<BackgroundMute>() else {
+            return;
+        };
+        let MuteAction::MuteAfterDelay(session) = state.on_recording_changed(true) else {
+            return;
+        };
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if !play_cue {
+                mute_session(&app, session);
+                return;
+            }
+            if mute {
+                let state = app.state::<BackgroundMute>();
+                state.duck_with(session, || {
+                    duck_marker_path(&app)
+                        .is_some_and(|path| super::macos_feedback::duck_output(&path))
+                });
+            }
+            let cue_app = app.clone();
+            if app
+                .run_on_main_thread(move || {
+                    if !cue_app.state::<BackgroundMute>().active_session(session) {
+                        return;
+                    }
+                    let playing = super::macos_feedback::play_start_cue();
+                    if mute {
+                        let delay = if playing {
+                            super::macos_feedback::START_CUE_DURATION
+                        } else {
+                            Duration::ZERO
+                        };
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(delay).await;
+                            let _ = tauri::async_runtime::spawn_blocking(move || {
+                                mute_session(&cue_app, session)
+                            })
+                            .await;
+                        });
+                    }
+                })
+                .is_err()
+                && mute
+            {
+                mute_session(&app, session);
+            }
+        });
+    }
+}
+
+fn mute_session(app: &tauri::AppHandle, session: u64) {
+    let state = app.state::<BackgroundMute>();
+    state.mute_with(
+        session,
+        || system_output_muted().unwrap_or(true),
+        || {
+            let Some(path) = marker_path(app) else {
+                return MuteOutcome::NotAttempted;
+            };
+            if std::fs::write(path, b"1").is_err() {
+                return MuteOutcome::NotAttempted;
+            }
+            if set_system_output_muted(true) {
+                MuteOutcome::Applied
+            } else {
+                MuteOutcome::Uncertain
+            }
+        },
+    );
+}
+
+fn restore_session(app: &tauri::AppHandle, state: &BackgroundMute) {
+    #[cfg(target_os = "macos")]
+    state.restore_duck_with(|| {
+        duck_marker_path(app).is_some_and(|path| super::macos_feedback::restore_duck(&path))
+    });
+    state.restore_with(|| unmute_now(app));
+}
+
+/// Keeps the Ask cue audible and restores dictation audio when capture ends.
 pub fn on_recording_changed(app: &tauri::AppHandle, recording: bool) {
     if !is_supported() {
         return;
@@ -229,8 +371,7 @@ pub fn on_recording_changed(app: &tauri::AppHandle, recording: bool) {
         MuteAction::Unmute => {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                app.state::<BackgroundMute>()
-                    .restore_with(|| unmute_now(&app));
+                restore_session(&app, &app.state::<BackgroundMute>());
             });
         }
         MuteAction::MuteAfterDelay(session) => {
@@ -245,28 +386,9 @@ pub fn on_recording_changed(app: &tauri::AppHandle, recording: bool) {
                 if !enabled {
                     return;
                 }
-                tokio::time::sleep(MUTE_DELAY).await;
-                let _ = tauri::async_runtime::spawn_blocking(move || {
-                    let state = app.state::<BackgroundMute>();
-                    state.mute_with(
-                        session,
-                        || system_output_muted().unwrap_or(true),
-                        || {
-                            let Some(path) = marker_path(&app) else {
-                                return MuteOutcome::NotAttempted;
-                            };
-                            if std::fs::write(&path, b"1").is_err() {
-                                return MuteOutcome::NotAttempted;
-                            }
-                            if set_system_output_muted(true) {
-                                MuteOutcome::Applied
-                            } else {
-                                MuteOutcome::Uncertain
-                            }
-                        },
-                    );
-                })
-                .await;
+                tokio::time::sleep(ASK_MUTE_DELAY).await;
+                let _ =
+                    tauri::async_runtime::spawn_blocking(move || mute_session(&app, session)).await;
             });
         }
     }
@@ -276,13 +398,30 @@ pub fn on_recording_changed(app: &tauri::AppHandle, recording: bool) {
 pub fn restore_on_exit(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<BackgroundMute>() {
         state.on_recording_changed(false);
-        state.restore_with(|| unmute_now(app));
+        restore_session(app, &state);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelling_during_the_start_cue_restores_volume_and_prevents_late_mute() {
+        let mute = BackgroundMute::default();
+        let MuteAction::MuteAfterDelay(session) = mute.on_recording_changed(true) else {
+            panic!("expected a session");
+        };
+        mute.duck_with(session, || true);
+        assert_eq!(mute.on_recording_changed(false), MuteAction::Unmute);
+        assert!(mute.restore_duck_with(|| true));
+        mute.mute_with(
+            session,
+            || panic!("cancelled session checked audio"),
+            || panic!("cancelled session muted audio"),
+        );
+        assert!(!mute.ducked_by_us.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn restore_requires_confirmed_unmuted_state_before_clearing_marker() {

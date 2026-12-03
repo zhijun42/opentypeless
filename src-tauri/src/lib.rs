@@ -2166,6 +2166,7 @@ pub fn run() {
             hotkey::install_recording_command_queue(&app_handle);
             app.manage(audio::output_mute::BackgroundMute::default());
             audio::output_mute::restore_after_unclean_exit(&app_handle);
+            audio::output_mute::prepare_dictation_feedback();
             app.manage(AskHotkeyCache(Arc::new(Mutex::new(
                 initial_config.ask_hotkey.clone(),
             ))));

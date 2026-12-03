@@ -367,7 +367,8 @@ mod tests {
             .next()
             .unwrap();
         assert!(publish.contains("escape_cancel::on_pipeline_changed(&self.app_handle, new_state)"));
-        assert!(publish.contains("new_state == PipelineState::Recording"));
+        assert!(publish.contains("PipelineState::Preparing | PipelineState::Recording"));
+        assert!(publish.contains("on_recording_changed(&self.app_handle, false)"));
         for state in [
             PipelineState::Preparing,
             PipelineState::Recording,

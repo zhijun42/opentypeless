@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useAppStore } from '../stores/appStore'
+import { isMacPlatform, useAppStore } from '../stores/appStore'
 import { cueForTransition, playInteractionCue } from '../lib/interactionSounds'
 
 /** Plays the start / end cues in the floating-bar window as recording begins and ends. */
@@ -11,6 +11,14 @@ export function useInteractionSounds() {
   useEffect(() => {
     const cue = cueForTransition(previous.current, pipelineState)
     previous.current = pipelineState
+    if (
+      cue === 'start' &&
+      pipelineState === 'recording' &&
+      isMacPlatform() &&
+      !useAppStore.getState().capsulePracticeSession
+    ) {
+      return
+    }
     if (cue && enabled) {
       try {
         playInteractionCue(cue)

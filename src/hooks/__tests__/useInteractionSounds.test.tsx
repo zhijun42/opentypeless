@@ -92,4 +92,26 @@ describe('interaction sound hook', () => {
     act(() => useAppStore.setState({ pipelineState: 'recording' }))
     expect(playInteractionCue).not.toHaveBeenCalled()
   })
+
+  it('leaves the macOS dictation start cue to the native pipeline', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    try {
+      renderHook(() => useInteractionSounds())
+      act(() => useAppStore.setState({ pipelineState: 'preparing' }))
+      act(() => useAppStore.setState({ pipelineState: 'recording' }))
+      expect(playInteractionCue).not.toHaveBeenCalled()
+      act(() => useAppStore.setState({ pipelineState: 'transcribing' }))
+      act(() => useAppStore.setState({ pipelineState: 'idle' }))
+      act(() => useAppStore.setState({ pipelineState: 'ask_recording' }))
+      expect(vi.mocked(playInteractionCue).mock.calls).toEqual([['end'], ['start']])
+      act(() => useAppStore.setState({ pipelineState: 'idle' }))
+      vi.mocked(playInteractionCue).mockClear()
+      act(() =>
+        useAppStore.setState({ capsulePracticeSession: 'practice', pipelineState: 'recording' }),
+      )
+      expect(playInteractionCue).toHaveBeenCalledExactlyOnceWith('start')
+    } finally {
+      platform.mockRestore()
+    }
+  })
 })
