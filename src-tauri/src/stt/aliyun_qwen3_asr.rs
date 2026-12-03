@@ -39,6 +39,7 @@ pub struct AliyunQwen3AsrProvider {
     ws: Option<WsStream>,
     pending_audio: Vec<u8>,
     completed_item_ids: HashSet<String>,
+    received_final: bool,
     url_override: Option<String>,
     submitted_bytes: u64,
     sample_rate: u32,
@@ -57,6 +58,7 @@ impl AliyunQwen3AsrProvider {
             ws: None,
             pending_audio: Vec::with_capacity(AUDIO_CHUNK_BYTES),
             completed_item_ids: HashSet::new(),
+            received_final: false,
             url_override: None,
             submitted_bytes: 0,
             sample_rate: 16_000,
@@ -323,6 +325,7 @@ impl SttProvider for AliyunQwen3AsrProvider {
         self.ws = Some(ws);
         self.pending_audio.clear();
         self.completed_item_ids.clear();
+        self.received_final = false;
         self.wait_for_session_event(|event| matches!(event, ServerEvent::SessionCreated))
             .await?;
         self.send_session_update(config).await?;
@@ -356,6 +359,7 @@ impl SttProvider for AliyunQwen3AsrProvider {
                                 return Ok(None);
                             }
                         }
+                        self.received_final = true;
                         Ok(Some(TranscriptEvent::Final { text, confidence }))
                     }
                     ServerEvent::Transcript(event) => Ok(Some(event)),
@@ -372,6 +376,7 @@ impl SttProvider for AliyunQwen3AsrProvider {
 
     async fn disconnect(&mut self) -> Result<Option<String>, AppError> {
         self.flush_pending_audio().await?;
+        let had_audio = self.submitted_bytes > 0;
         self.record_audio_usage();
         let Some(mut ws) = self.ws.take() else {
             return Ok(None);
@@ -387,13 +392,17 @@ impl SttProvider for AliyunQwen3AsrProvider {
 
         let deadline = tokio::time::Instant::now() + FINISH_RESPONSE_TIMEOUT;
         let mut final_texts = Vec::new();
+        let mut incomplete = Some(AppError::Timeout(FINISH_RESPONSE_TIMEOUT));
         while tokio::time::Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             match tokio::time::timeout(remaining, ws.next()).await {
                 Ok(Some(Ok(Message::Text(text)))) => {
                     let item_id = completed_item_id(&text);
                     match parse_server_message(&text)? {
-                        ServerEvent::SessionFinished => break,
+                        ServerEvent::SessionFinished => {
+                            incomplete = None;
+                            break;
+                        }
                         ServerEvent::Transcript(TranscriptEvent::Final { text, .. }) => {
                             let is_new = item_id
                                 .map(|item_id| self.completed_item_ids.insert(item_id))
@@ -408,12 +417,23 @@ impl SttProvider for AliyunQwen3AsrProvider {
                         _ => {}
                     }
                 }
-                Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Err(_) => break,
+                Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
+                    incomplete = Some(AppError::Network(
+                        "Aliyun Qwen3 ASR closed before completing the transcription".into(),
+                    ));
+                    break;
+                }
+                Err(_) => break,
                 Ok(Some(Ok(_))) => {}
                 Ok(Some(Err(error))) => return Err(AppError::Network(error.to_string())),
             }
         }
         let _ = ws.close(None).await;
+        if had_audio && !self.received_final && final_texts.is_empty() {
+            if let Some(error) = incomplete {
+                return Err(error);
+            }
+        }
         tracing::info!("Aliyun Qwen3 ASR disconnected");
         Ok((!final_texts.is_empty()).then(|| final_texts.join(" ")))
     }
@@ -516,6 +536,34 @@ mod tests {
             error,
             ServerEvent::Transcript(TranscriptEvent::Error { message }) if message == "bad key"
         ));
+    }
+
+    #[tokio::test]
+    async fn reports_an_early_socket_close_when_audio_went_upstream_without_a_final() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            ws.send(Message::Text(r#"{"type":"session.created"}"#.into()))
+                .await
+                .unwrap();
+            ws.next().await.unwrap().unwrap();
+            ws.send(Message::Text(r#"{"type":"session.updated"}"#.into()))
+                .await
+                .unwrap();
+            let audio = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert!(audio.contains("input_audio_buffer.append"));
+            let finish = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert!(finish.contains("session.finish"));
+            ws.close(None).await.unwrap();
+        });
+        let mut provider = AliyunQwen3AsrProvider::with_url(format!("ws://{address}"));
+        provider.connect(&test_config(Some("zh"))).await.unwrap();
+        provider.send_audio(&[0; 3200]).await.unwrap();
+        let error = provider.disconnect().await.unwrap_err();
+        assert_eq!(error.to_user_error().code, "stt_connection_failed");
+        server.await.unwrap();
     }
 
     #[tokio::test]

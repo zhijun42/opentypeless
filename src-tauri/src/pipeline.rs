@@ -982,6 +982,7 @@ enum SttWaitOutcome {
     Text(String),
     NoSpeech,
     RecognitionEmpty,
+    ProviderFailed(String),
     /// Aborted, superseded, timed out or failed before a transcript completed.
     Interrupted,
 }
@@ -1041,6 +1042,10 @@ fn unfinished_take_status(
         SttWaitOutcome::RecognitionEmpty => Some(HistoryOutputMetadata {
             status: Some(storage::HISTORY_STATUS_RECOGNITION_FAILED.to_string()),
             error: Some("stt_empty_result".into()),
+        }),
+        SttWaitOutcome::ProviderFailed(code) => Some(HistoryOutputMetadata {
+            status: Some(storage::HISTORY_STATUS_RECOGNITION_FAILED.to_string()),
+            error: Some(code.clone()),
         }),
         SttWaitOutcome::Interrupted => Some(HistoryOutputMetadata::recognition_failed()),
     }
@@ -3364,6 +3369,7 @@ impl PipelineHandle {
             SttWaitOutcome::Text(text) => text,
             SttWaitOutcome::NoSpeech
             | SttWaitOutcome::RecognitionEmpty
+            | SttWaitOutcome::ProviderFailed(_)
             | SttWaitOutcome::Interrupted => {
                 let keeps_failed_take = stt_control.as_ref().is_some_and(|control| {
                     crate::audio::archive::should_save_failed_recording(
@@ -3618,9 +3624,9 @@ impl PipelineHandle {
                 tracing::info!("Ignoring stale or aborted STT task");
                 return Ok(SttWaitOutcome::Interrupted);
             }
-            if take_matching_stt_error(&self.stt_error, control.id).is_some() {
+            if let Some(error) = take_matching_stt_error(&self.stt_error, control.id) {
                 self.finish_operation(operation);
-                return Ok(SttWaitOutcome::Interrupted);
+                return Ok(SttWaitOutcome::ProviderFailed(error.code));
             }
         } else {
             tracing::warn!("No STT session was available to wait for");

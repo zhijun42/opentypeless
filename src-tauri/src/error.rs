@@ -100,7 +100,14 @@ impl AppError {
 
     pub fn to_user_error(&self) -> UserError {
         let (code, details) = match self {
-            AppError::Network(msg) => ("stt_timeout".to_string(), Some(msg.clone())),
+            AppError::Network(msg) => {
+                let code = if msg == "Aliyun Qwen3 ASR closed before completing the transcription" {
+                    "stt_connection_failed"
+                } else {
+                    "stt_timeout"
+                };
+                (code.to_string(), Some(msg.clone()))
+            }
             AppError::Timeout(_) => ("stt_timeout".to_string(), None),
             AppError::Api { status, body: _ } => {
                 if *status == 401 || *status == 403 {
