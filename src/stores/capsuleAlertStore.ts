@@ -51,7 +51,7 @@ export const ALERT_DURATION_MS: Record<CapsuleAlertKind, number | null> = {
   previous_pending: 5000,
   weak_network: null,
   copy_last_transcript: 999000,
-  transcript_cancelled: 5000,
+  transcript_cancelled: 500,
   ready: null,
   last_minute: 5000,
   input_duration_exceeded: 5000,

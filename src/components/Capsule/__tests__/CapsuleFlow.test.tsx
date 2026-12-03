@@ -431,12 +431,13 @@ describe('Capsule bar views', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('renders the starting state while the microphone warms up', () => {
+  it('shows the recording waveform while the microphone warms up', () => {
     useAppStore.setState({ pipelineState: 'preparing' })
     const { container } = render(<Capsule />)
-    expect(shell(container).dataset.capsuleView).toBe('starting')
-    expect(shell(container).style.width).toBe('54px')
-    expect(shell(container).style.height).toBe('12px')
+    expect(shell(container).dataset.capsuleView).toBe('recording')
+    expect(shell(container).style.width).toBe('116px')
+    expect(shell(container).style.height).toBe('34px')
+    expect(screen.getByRole('button', { name: 'capsule.finish' })).toBeDisabled()
   })
 
   it('shows only the waveform for push-to-talk recordings', () => {

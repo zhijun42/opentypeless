@@ -10,7 +10,7 @@ import {
 describe('capsule view model', () => {
   it('maps pipeline states onto capsule views', () => {
     expect(getCapsuleView('idle', false)).toBe('idle')
-    expect(getCapsuleView('preparing', false)).toBe('starting')
+    expect(getCapsuleView('preparing', false)).toBe('recording')
     expect(getCapsuleView('recording', false)).toBe('recording')
     expect(getCapsuleView('ask_recording', false)).toBe('recording')
     expect(getCapsuleView('transcribing', false)).toBe('processing')
@@ -29,7 +29,6 @@ describe('capsule view model', () => {
 
   it('uses the expected capsule geometry', () => {
     expect(getCapsuleSize('idle')).toEqual({ width: 40, height: 6 })
-    expect(getCapsuleSize('starting')).toEqual({ width: 54, height: 12 })
     expect(getCapsuleSize('recording')).toEqual({ width: 116, height: 34 })
     expect(getCapsuleSize('recording', { recordingStyle: 'pushToTalk' })).toEqual({
       width: 70,

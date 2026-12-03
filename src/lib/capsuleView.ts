@@ -1,6 +1,6 @@
 import type { PipelineState, VoiceMode } from '../stores/appStore'
 
-export type CapsuleView = 'idle' | 'starting' | 'recording' | 'processing' | 'error'
+export type CapsuleView = 'idle' | 'recording' | 'processing' | 'error'
 
 export type CapsuleTone = 'dictate' | 'translate' | 'ask'
 
@@ -13,7 +13,6 @@ export interface CapsuleSize {
 
 export const CAPSULE_SIZES = {
   idle: { width: 40, height: 6 },
-  starting: { width: 54, height: 12 },
   recording: { width: 70, height: 34 },
   recordingHandsFree: { width: 116, height: 34 },
   processing: { width: 92, height: 34 },
@@ -29,7 +28,6 @@ export function getCapsuleView(pipelineState: PipelineState, hasError: boolean):
   if (hasError) return 'error'
   switch (pipelineState) {
     case 'preparing':
-      return 'starting'
     case 'recording':
     case 'ask_recording':
       return 'recording'

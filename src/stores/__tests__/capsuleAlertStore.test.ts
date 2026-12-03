@@ -165,10 +165,10 @@ describe('capsule alert queue', () => {
   it('attaches a cancelled take without restarting its timer', () => {
     const store = useCapsuleAlertStore.getState()
     store.show('transcript_cancelled')
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(300)
     store.attachCancelledTake(42)
     expect(useCapsuleAlertStore.getState().alert?.entryId).toBe(42)
-    vi.advanceTimersByTime(2000)
+    vi.advanceTimersByTime(200)
     expect(useCapsuleAlertStore.getState().alert).toBeNull()
   })
 

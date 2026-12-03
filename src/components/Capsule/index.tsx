@@ -222,6 +222,7 @@ export function Capsule() {
             <RecordingControls
               handsFree={handsFree}
               isAsk={isAsk}
+              preparing={pipelineState === 'preparing'}
               onFinishHover={setFinishHover}
               onFinishFocus={setFinishFocused}
               finishDescriptionId={finishHover || finishFocused ? finishTooltipId : undefined}
@@ -253,7 +254,8 @@ export function Capsule() {
                 const currentState = useAppStore.getState().pipelineState
                 const cancellable = isAsk
                   ? currentState === 'ask_recording' || currentState === 'ask_thinking'
-                  : currentState === 'recording' ||
+                  : currentState === 'preparing' ||
+                    currentState === 'recording' ||
                     currentState === 'transcribing' ||
                     currentState === 'polishing' ||
                     currentState === 'outputting'
@@ -318,6 +320,7 @@ function IdleDots() {
 function RecordingControls({
   handsFree,
   isAsk,
+  preparing,
   onFinish,
   onFinishHover,
   onFinishFocus,
@@ -326,6 +329,7 @@ function RecordingControls({
 }: {
   handsFree: boolean
   isAsk: boolean
+  preparing: boolean
   onFinish: () => void
   onFinishHover: (hovered: boolean) => void
   onFinishFocus: (focused: boolean) => void
@@ -361,6 +365,7 @@ function RecordingControls({
         <button
           type="button"
           aria-label={t('capsule.finish')}
+          disabled={preparing}
           aria-describedby={finishDescriptionId}
           onPointerDown={stop}
           onPointerUp={stop}

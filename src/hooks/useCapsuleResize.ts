@@ -163,6 +163,7 @@ function getSizeForState(
   switch (state) {
     case 'idle':
       return { width: 120, height: BAR_PANEL_HEIGHT }
+    case 'preparing':
     case 'recording':
     case 'ask_recording':
       // Leaves room for the Finish tooltip above the bar.

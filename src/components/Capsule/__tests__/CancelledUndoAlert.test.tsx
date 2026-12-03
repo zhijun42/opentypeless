@@ -51,20 +51,20 @@ describe('transcript cancelled alert', () => {
     })
   })
 
-  it('offers Undo only once the cancelled take is stored, without restarting the 5s timer', async () => {
+  it('offers Undo when the take is stored and still dismisses after 500ms', async () => {
     render(<Capsule />)
     act(() => useCapsuleAlertStore.getState().show('transcript_cancelled'))
     expect(screen.getByText('capsule.alerts.cancelled')).toBeTruthy()
     expect(undoButton()).toBeNull()
 
     await act(async () => {
-      vi.advanceTimersByTime(3000)
+      vi.advanceTimersByTime(300)
     })
     act(() => useCapsuleAlertStore.getState().attachCancelledTake(41))
     expect(undoButton()).toBeTruthy()
 
     await act(async () => {
-      vi.advanceTimersByTime(2000)
+      vi.advanceTimersByTime(200)
     })
     expect(useCapsuleAlertStore.getState().alert).toBeNull()
   })
