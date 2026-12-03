@@ -229,13 +229,16 @@ pub(crate) fn strategy_for_target(
     target: &crate::app_detector::types::TargetAppGuard,
 ) -> InsertionStrategy {
     if cfg!(target_os = "macos")
-        && target.native_identity.as_deref() == Some("com.openai.codex")
+        && matches!(
+            target.native_identity.as_deref(),
+            Some("com.openai.codex" | "com.sublimetext.4")
+        )
         && matches!(
             strategy,
             InsertionStrategy::Auto | InsertionStrategy::Keyboard
         )
     {
-        // The Codex web editor accepts a native paste even when it drops synthetic Unicode events.
+        // These editors can accept a native paste when they drop synthetic Unicode events.
         InsertionStrategy::ClipboardPaste
     } else {
         strategy

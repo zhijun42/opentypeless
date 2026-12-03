@@ -2,6 +2,8 @@ pub mod cache;
 pub mod platform;
 pub mod profiles;
 pub mod registry;
+#[cfg(target_os = "macos")]
+pub(crate) mod sublime_focus;
 pub mod types;
 pub mod user_mappings;
 

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 use super::ContextSignalSource;
+use crate::app_detector::sublime_focus;
 use crate::app_detector::types::{
     BrowserAccessStatus, BrowserTarget, ContextSignals, TargetAppGuard,
 };
@@ -177,15 +178,23 @@ impl ContextSignalSource for MacOsContextSource {
                     CStr::from_ptr(bytes).to_str().ok().map(str::to_owned)
                 }
             };
+            let sublime_editor = |pid| {
+                (native_identity.as_deref() == Some(sublime_focus::BUNDLE_ID)
+                    && crate::pipeline::is_accessibility_trusted())
+                .then(|| sublime_focus::focused_editor(pid))
+                .flatten()
+            };
             let focused_field =
-                crate::edit_learning::macos::focused_field_identity(process_id as u32);
+                crate::edit_learning::macos::focused_field_identity(process_id as u32)
+                    .or_else(|| sublime_editor(process_id as u32));
             let current_application: *mut AnyObject = msg_send![workspace, frontmostApplication];
             if current_application.is_null() {
                 return None;
             }
             let current_pid: i32 = msg_send![current_application, processIdentifier];
             let current_field =
-                crate::edit_learning::macos::focused_field_identity(current_pid as u32);
+                crate::edit_learning::macos::focused_field_identity(current_pid as u32)
+                    .or_else(|| sublime_editor(current_pid as u32));
             let interaction_after = crate::output_target_interaction::snapshot();
             if !target_capture_is_consistent(
                 process_id,

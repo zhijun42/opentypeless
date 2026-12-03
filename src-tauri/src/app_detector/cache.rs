@@ -383,7 +383,12 @@ impl ContextDetectorHandle {
             return None;
         }
         #[cfg(target_os = "macos")]
-        if crate::edit_learning::macos::focused_field_has_selected_range(_field) {
+        if !matches!(
+            (target.native_identity.as_deref(), target.process_id),
+            (Some(super::sublime_focus::BUNDLE_ID), Some(pid))
+                if super::sublime_focus::focused_editor(pid) == Some(_field)
+        ) && crate::edit_learning::macos::focused_field_has_selected_range(_field)
+        {
             return None;
         }
         (self.observe_output_target_now(&target) == TargetObservation::Matched).then_some(target)
