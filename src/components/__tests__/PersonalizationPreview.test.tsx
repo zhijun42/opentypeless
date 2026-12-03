@@ -17,7 +17,7 @@ it('restores the full branded shell without activating sidebar actions', () => {
   fireEvent.click(settings)
   expect(window.location.hash).toBe('')
   expect(screen.getByRole('status')).toHaveTextContent('本预览不跳转或连接服务')
-  expect(screen.getByText('—')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '升级' })).not.toBeInTheDocument()
 })
 
 it('switches preview appearance without changing the browser stored settings', () => {

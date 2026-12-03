@@ -62,6 +62,7 @@ vi.mock('react-i18next', () => ({
         'nav.settings': 'Settings',
         'nav.history': 'History',
         'nav.upgrade': 'Upgrade',
+        'onboarding.account.freePlanQuota': 'Remaining',
         'nav.account': 'Account',
         'nav.mainNavigation': 'Main navigation',
         'nav.dictionary': 'Dictionary',
@@ -137,13 +138,16 @@ describe('MainLayout', () => {
     ).toEqual(['Home', 'Models', 'History', 'Usage', 'Personalization', 'Dictionary'])
   })
 
-  it('opens Settings, Account and Help as overlays from the sidebar footer', () => {
+  it('keeps footer navigation without the upgrade card', () => {
     render(
       <MainLayout>
         <div>content</div>
       </MainLayout>,
     )
 
+    const sidebar = screen.getByRole('complementary')
+    expect(within(sidebar).queryByText('Remaining')).not.toBeInTheDocument()
+    expect(within(sidebar).queryByRole('button', { name: 'Upgrade' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     expect(window.location.hash).toBe('#/settings')
     fireEvent.click(screen.getByRole('button', { name: 'Account' }))

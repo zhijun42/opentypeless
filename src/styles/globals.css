@@ -376,57 +376,6 @@ textarea.field-control {
   box-shadow: 0 1px 0 color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
-.upgrade-action {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  transition:
-    filter 160ms ease,
-    box-shadow 160ms ease;
-}
-.upgrade-action::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    110deg,
-    transparent 30%,
-    rgba(255, 255, 255, 0.2) 50%,
-    transparent 70%
-  );
-  transform: translateX(-130%);
-  animation: upgrade-highlight 7s ease-in-out infinite;
-}
-.upgrade-action:hover {
-  filter: brightness(1.04);
-  box-shadow: 0 2px 10px rgba(42, 187, 167, 0.18);
-}
-.upgrade-action:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 3px;
-}
-@keyframes upgrade-highlight {
-  0%,
-  78% {
-    transform: translateX(-130%);
-  }
-  94%,
-  100% {
-    transform: translateX(130%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .upgrade-action,
-  .upgrade-action::after {
-    animation: none;
-    transition: none;
-  }
-  .upgrade-action::after {
-    display: none;
-  }
-}
-
 /* ─── Floating capsule (always dark, both themes) ───
  */
 .capsule-bar {
