@@ -59,6 +59,15 @@ pub trait SttProvider: Send + Sync {
     async fn recv_transcript(&mut self) -> Result<Option<TranscriptEvent>, AppError>;
     /// Disconnect and optionally return a final transcript (for file-based providers).
     async fn disconnect(&mut self) -> Result<Option<String>, AppError>;
+    async fn recognize_saved_pcm(
+        &mut self,
+        config: &SttConfig,
+        pcm: &[u8],
+    ) -> Result<Option<String>, AppError> {
+        self.connect(config).await?;
+        self.send_audio(pcm).await?;
+        self.disconnect().await
+    }
     fn take_retry_audio(&mut self) -> Option<crate::retry_audio::RetryAudio> {
         None
     }

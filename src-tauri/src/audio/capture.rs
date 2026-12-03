@@ -251,6 +251,13 @@ impl AudioCaptureHandle {
 
     /// Start audio capture on a dedicated thread. Returns a handle and a receiver for audio chunks.
     pub fn start(config: AudioConfig) -> Result<(Self, mpsc::Receiver<Vec<u8>>)> {
+        Self::start_with_archive(config, None)
+    }
+
+    pub(crate) fn start_with_archive(
+        config: AudioConfig,
+        archive: Option<super::archive::RecordingArchive>,
+    ) -> Result<(Self, mpsc::Receiver<Vec<u8>>)> {
         let (audio_tx, audio_rx) = mpsc::channel::<Vec<u8>>(audio_channel_capacity(&config));
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let volume = Arc::new(Mutex::new(0.0f32));
@@ -277,6 +284,7 @@ impl AudioCaptureHandle {
                         status_clone.clone(),
                         &mut startup_notifier,
                         captured_device_name.clone(),
+                        archive.clone(),
                     )
                 },
                 cfg!(target_os = "windows"),
@@ -407,6 +415,7 @@ struct InputProcessingContext {
     sender: mpsc::Sender<Vec<u8>>,
     volume: Arc<Mutex<f32>>,
     buffer: Arc<Mutex<Vec<i16>>>,
+    archive: Option<super::archive::RecordingArchive>,
 }
 
 fn mark_capture_failed(status: &CaptureStatus, volume: &Mutex<f32>, message: String) {
@@ -504,18 +513,22 @@ fn process_input_samples(data: &[f32], context: &InputProcessingContext) {
         mono
     };
 
-    // Convert f32 to i16 PCM and buffer
+    let pcm = resampled
+        .iter()
+        .map(|sample| (sample * 32767.0).clamp(-32768.0, 32767.0) as i16);
+    // Network backpressure can discard outgoing chunks, so archive before filling that queue.
+    if let Some(archive) = &context.archive {
+        archive
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .append_samples(pcm.clone());
+    }
     let mut buffer = context
         .buffer
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    for &sample in &resampled {
-        if buffer.len() >= MAX_BUFFER_SAMPLES {
-            break;
-        }
-        let sample = (sample * 32767.0).clamp(-32768.0, 32767.0) as i16;
-        buffer.push(sample);
-    }
+    let available = MAX_BUFFER_SAMPLES.saturating_sub(buffer.len());
+    buffer.extend(pcm.take(available));
 
     send_complete_chunks(&mut buffer, context.samples_per_chunk, &context.sender);
 }
@@ -608,6 +621,7 @@ where
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_capture(
     config: &AudioConfig,
     sender: mpsc::Sender<Vec<u8>>,
@@ -616,6 +630,7 @@ fn run_capture(
     status: CaptureStatus,
     startup_notifier: &mut CaptureStartupNotifier,
     captured_device_name: Arc<Mutex<Option<String>>>,
+    archive: Option<super::archive::RecordingArchive>,
 ) -> Result<()> {
     let (device, fell_back) = super::devices::select_input_device(config.device_name.as_deref())
         .ok_or_else(|| anyhow::anyhow!("No input device available"))?;
@@ -673,6 +688,7 @@ fn run_capture(
         sender,
         volume,
         buffer,
+        archive,
     };
 
     let stream = match device_sample_format {
@@ -1030,6 +1046,34 @@ mod tests {
         send_complete_chunks(&mut pending, 2, &sender);
         assert!(pending.is_empty());
         assert_eq!(receiver.recv().await.unwrap(), vec![1, 0, 2, 0]);
+    }
+
+    #[test]
+    fn archives_microphone_samples_even_when_the_provider_queue_is_full() {
+        let (sender, _receiver) = mpsc::channel(1);
+        sender.try_send(vec![0; 2]).unwrap();
+        let archive = Arc::new(Mutex::new(super::super::archive::ArchiveBuffer::default()));
+        let context = InputProcessingContext {
+            status: CaptureStatus::new(),
+            device_sample_rate: 16_000,
+            device_channels: 1,
+            target_rate: 16_000,
+            target_channels: 1,
+            samples_per_chunk: 2,
+            sender,
+            volume: Arc::new(Mutex::new(0.0)),
+            buffer: Arc::new(Mutex::new(Vec::new())),
+            archive: Some(archive.clone()),
+        };
+        process_input_samples(&[0.5, -0.5], &context);
+        process_input_samples(&[0.25], &context);
+        let wav = archive.lock().unwrap().take_wav().unwrap();
+        let pcm = super::super::archive::decode_archive_wav(&wav).unwrap();
+        let expected: Vec<_> = [16_383i16, -16_383, 8_191]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        assert_eq!(pcm, expected);
     }
 
     #[test]

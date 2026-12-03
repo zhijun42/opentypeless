@@ -1001,7 +1001,7 @@
     "saveAudioDescription": "Save completed dictation audio locally with its history entry. Deleting history also deletes its audio. Uses disk space; not uploaded.",
     "retryRecording": "Re-recognize recording",
     "retryDescription": "Use the currently selected speech service to recognize this saved recording again and copy the result. This may incur service charges. It does not run AI polish or translate, and does not insert text into another app. An unfinished entry is filled in with the result; an existing transcript is kept.",
-    "retryUnsupported": "Choose Apple Speech or a file-based Whisper service in Models first.",
+    "retryUnsupported": "Choose Apple Speech, Qwen3 Realtime ASR, or a file-based Whisper service in Models first.",
     "retryBusy": "Finish the current voice operation first.",
     "retryCancelled": "Retry cancelled. No result will be inserted.",
     "retryMissingAudio": "This entry no longer has a saved recording.",

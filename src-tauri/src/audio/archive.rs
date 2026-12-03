@@ -1,8 +1,10 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const MAX_PCM_BYTES: usize = 24 * 1024 * 1024;
 pub(crate) const MAX_ARCHIVE_BYTES: usize = MAX_PCM_BYTES + 44;
+pub(crate) type RecordingArchive = Arc<Mutex<ArchiveBuffer>>;
 
 pub fn decode_archive_wav(wav: &[u8]) -> Result<&[u8], String> {
     if wav.len() < 44 || wav.len() > MAX_ARCHIVE_BYTES {
@@ -31,15 +33,23 @@ pub struct ArchiveBuffer {
 
 impl ArchiveBuffer {
     pub fn append(&mut self, chunk: &[u8]) {
-        if self.overflowed {
-            return;
+        if self.can_append(chunk.len()) {
+            self.pcm.extend_from_slice(chunk);
         }
-        if self.pcm.len() + chunk.len() > MAX_PCM_BYTES {
+    }
+
+    pub(crate) fn append_samples(&mut self, samples: impl ExactSizeIterator<Item = i16>) {
+        if self.can_append(samples.len().saturating_mul(2)) {
+            self.pcm.extend(samples.flat_map(i16::to_le_bytes));
+        }
+    }
+
+    fn can_append(&mut self, length: usize) -> bool {
+        if length > MAX_PCM_BYTES - self.pcm.len() {
             self.pcm.clear();
             self.overflowed = true;
-            return;
         }
-        self.pcm.extend_from_slice(chunk);
+        !self.overflowed
     }
 
     pub fn take_wav(&mut self) -> Option<Vec<u8>> {

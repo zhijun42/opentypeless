@@ -20,6 +20,23 @@ afterEach(() => {
 const entry = { id: 1, has_audio: true } as HistoryEntry
 
 describe('history recording retry', () => {
+  it('can retry a failed recording with the configured Qwen3 real-time provider', async () => {
+    useAppStore.setState((state) => ({
+      config: { ...state.config, stt_provider: 'aliyun-qwen3-asr' },
+    }))
+    const retry = vi.fn().mockResolvedValue('Recovered with Qwen3')
+    render(
+      <HistoryRetryDialog
+        entry={{ ...entry, output_status: 'recognition_failed' }}
+        onClose={vi.fn()}
+        onRetry={retry}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'capsule.alerts.retryAndCopy' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Recovered with Qwen3')
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('waits for cancellation acknowledgement before allowing another retry', async () => {
     useAppStore.setState((state) => ({ config: { ...state.config, stt_provider: 'apple-speech' } }))
     let finishFirst: (text: string) => void = () => {}

@@ -101,7 +101,7 @@ impl AppError {
     pub fn to_user_error(&self) -> UserError {
         let (code, details) = match self {
             AppError::Network(msg) => {
-                let code = if msg == "Aliyun Qwen3 ASR closed before completing the transcription" {
+                let code = if msg == crate::stt::aliyun_qwen3_asr::EARLY_CLOSE_MESSAGE {
                     "stt_connection_failed"
                 } else {
                     "stt_timeout"

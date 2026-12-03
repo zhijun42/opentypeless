@@ -7,7 +7,7 @@ use tokio::sync::{mpsc, Notify};
 
 use crate::app_detector;
 use crate::app_detector::types::{RecordingContext, TargetAppGuard};
-use crate::audio::{AudioCaptureHandle, AudioConfig};
+use crate::audio::{archive::RecordingArchive, AudioCaptureHandle, AudioConfig};
 use crate::credentials::{
     resolve_llm_config_secret, resolve_stt_config_secret, SystemCredentialVault,
 };
@@ -995,11 +995,9 @@ fn empty_recognition_outcome(heard_audio: bool) -> SttWaitOutcome {
     }
 }
 
-/// History status for a take that ended without a transcript: dismissed by the user, silent, or
-/// interrupted. Superseded or system-aborted takes (`keeps_failed_take == false`) are not kept.
-/// Saved recordings can only be re-recognized by providers that accept a whole file.
 fn supports_archived_audio_recognition(provider: &str) -> bool {
     provider == stt::config::APPLE_SPEECH_PROVIDER
+        || provider == stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER
         || provider == stt::config::CUSTOM_WHISPER_PROVIDER
         || stt::config::get_whisper_config(provider).is_some()
 }
@@ -1050,8 +1048,6 @@ fn unfinished_take_status(
         SttWaitOutcome::Interrupted => Some(HistoryOutputMetadata::recognition_failed()),
     }
 }
-
-type RecordingArchive = Arc<Mutex<crate::audio::archive::ArchiveBuffer>>;
 
 struct DismissedTake {
     session_id: Option<u64>,
@@ -1697,7 +1693,7 @@ impl PipelineHandle {
         Ok(())
     }
 
-    /// Recognizes a saved History recording with the configured file-based provider. The
+    /// Recognizes a saved History recording with the configured speech provider. The
     /// returned operation owns the pipeline in Transcribing; `None` text means it was cancelled.
     async fn recognize_history_audio(
         &self,
@@ -1710,7 +1706,7 @@ impl PipelineHandle {
         let provider_name = config.stt_provider.as_str();
         anyhow::ensure!(
             supports_archived_audio_recognition(provider_name),
-            "Choose Apple Speech or a file-based Whisper provider before retrying history"
+            "Choose Apple Speech, Qwen3 Realtime ASR, or a file-based Whisper provider before retrying history"
         );
         let audio = self
             .app_handle
@@ -1739,6 +1735,8 @@ impl PipelineHandle {
                 resolve_stt_config_secret(config, &SystemCredentialVault)?
             },
             language: (config.stt_language != "multi").then(|| config.stt_language.clone()),
+            provider_region: (provider_name == stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER)
+                .then(|| config.stt_aliyun_qwen_region.clone()),
             ..SttConfig::default()
         };
         let operation = self
@@ -1748,13 +1746,11 @@ impl PipelineHandle {
             .history_retry_operation
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(operation.clone());
-        let recognition =
-            crate::retry_audio::cancellable_retry(operation.cancel_receiver(), async {
-                provider.connect(&stt_config).await?;
-                provider.send_audio(pcm).await?;
-                provider.disconnect().await
-            })
-            .await;
+        let recognition = crate::retry_audio::cancellable_retry(
+            operation.cancel_receiver(),
+            provider.recognize_saved_pcm(&stt_config, pcm),
+        )
+        .await;
         let recognition = recognition.filter(|_| !operation.is_cancelled());
         Ok((operation, recognition))
     }
@@ -2463,33 +2459,36 @@ impl PipelineHandle {
         // operations are then polled concurrently, so speech captured while a
         // network provider connects remains queued instead of being clipped.
         let config = AudioConfig::for_device(&config_data.microphone_device);
-        let (mut handle, mut audio_rx) = match AudioCaptureHandle::start(config) {
-            Ok(result) => result,
-            Err(e) => {
-                tracing::error!("Audio capture failed: {}", e);
-                let _ = self
-                    .app_handle
-                    .emit("pipeline:error", format!("Audio capture failed: {e}"));
-                *self
-                    .preloaded_config
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = None;
-                *self
-                    .preloaded_app_ctx
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = None;
-                *self
-                    .preloaded_dictionary
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = None;
-                *self
-                    .preloaded_correction_rules
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = None;
-                self.finish_operation(&operation);
-                return Ok(());
-            }
-        };
+        let archive = (config_data.save_recording_audio && config_data.history_enabled)
+            .then(|| Arc::new(Mutex::new(crate::audio::archive::ArchiveBuffer::default())));
+        let (mut handle, mut audio_rx) =
+            match AudioCaptureHandle::start_with_archive(config, archive.clone()) {
+                Ok(result) => result,
+                Err(e) => {
+                    tracing::error!("Audio capture failed: {}", e);
+                    let _ = self
+                        .app_handle
+                        .emit("pipeline:error", format!("Audio capture failed: {e}"));
+                    *self
+                        .preloaded_config
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = None;
+                    *self
+                        .preloaded_app_ctx
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = None;
+                    *self
+                        .preloaded_dictionary
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = None;
+                    *self
+                        .preloaded_correction_rules
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = None;
+                    self.finish_operation(&operation);
+                    return Ok(());
+                }
+            };
         let startup_result =
             crate::retry_audio::cancellable_retry(operation.cancel_receiver(), async {
                 crate::audio::await_recording_startup(
@@ -2506,29 +2505,39 @@ impl PipelineHandle {
         let capture_ready_at = match startup_result {
             Ok(capture_ready_at) => capture_ready_at,
             Err(error) => {
-                let message = match error {
+                let (message, recognition_error) = match error {
                     crate::audio::RecordingStartupError::Audio(error) => {
-                        format!("Audio capture failed: {error}")
+                        (format!("Audio capture failed: {error}"), None)
                     }
-                    crate::audio::RecordingStartupError::Stt(error) => {
-                        format!("STT connection failed: {error}")
-                    }
-                    crate::audio::RecordingStartupError::Timeout => {
+                    crate::audio::RecordingStartupError::Stt(error) => (
+                        format!("STT connection failed: {error}"),
+                        Some(error.to_user_error()),
+                    ),
+                    crate::audio::RecordingStartupError::Timeout => (
                         "Recording startup timed out after 30 seconds. Please try again."
-                            .to_string()
-                    }
+                            .to_string(),
+                        Some(
+                            crate::error::AppError::Timeout(crate::audio::STARTUP_TIMEOUT)
+                                .to_user_error(),
+                        ),
+                    ),
                 };
                 tracing::error!("Recording startup failed: {}", message);
                 handle.stop();
-                let _ = self.app_handle.emit("pipeline:error", message);
+                if let Some(error) = &recognition_error {
+                    let _ = self.app_handle.emit("pipeline:error", error);
+                } else {
+                    let _ = self.app_handle.emit("pipeline:error", message);
+                }
                 *self
                     .preloaded_config
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = None;
-                *self
+                let app_ctx = self
                     .preloaded_app_ctx
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = None;
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
                 *self
                     .preloaded_dictionary
                     .lock()
@@ -2537,6 +2546,40 @@ impl PipelineHandle {
                     .preloaded_correction_rules
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = None;
+                if let (Some(error), Some(archive), Some(app_ctx)) =
+                    (recognition_error, archive, app_ctx)
+                {
+                    crate::audio::interrupted_tail::drain(
+                        &mut audio_rx,
+                        operation.cancel_receiver(),
+                        |_| {},
+                    )
+                    .await;
+                    if !operation.is_cancelled() {
+                        let audio = take_archived_wav(Some(archive));
+                        let duration_ms = audio
+                            .as_deref()
+                            .and_then(|wav| crate::audio::archive::decode_archive_wav(wav).ok())
+                            .map(|pcm| pcm.len() as i64 * 1000 / (16_000 * 2));
+                        self.save_recoverable_take(
+                            &app_ctx,
+                            TakeRecoveryContext {
+                                duration_ms,
+                                session_id: None,
+                            },
+                            &config_data,
+                            voice_mode,
+                            audio,
+                            HistoryOutputMetadata {
+                                status: Some(
+                                    storage::HISTORY_STATUS_RECOGNITION_FAILED.to_string(),
+                                ),
+                                error: Some(error.code),
+                            },
+                        )
+                        .await;
+                    }
+                }
                 self.finish_operation(&operation);
                 return Ok(());
             }
@@ -2600,6 +2643,10 @@ impl PipelineHandle {
             return Ok(());
         }
 
+        *self
+            .recording_archive
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = archive;
         let session_id = self.active_stt_session_id.fetch_add(1, Ordering::SeqCst) + 1;
         let resolved_limit = stt::capabilities::resolve_recording_limit(
             &config_data,
@@ -2777,13 +2824,7 @@ impl PipelineHandle {
         let active_session_id_ref = self.active_stt_session_id.clone();
         let stt_error_ref = self.stt_error.clone();
         let retry_audio_ref = self.retry_audio.clone();
-        let archive = (config_data.save_recording_audio && config_data.history_enabled)
-            .then(|| Arc::new(Mutex::new(crate::audio::archive::ArchiveBuffer::default())));
-        *self
-            .recording_archive
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = archive.clone();
-        let capture_failure_pipeline = self.clone();
+        let failure_pipeline = self.clone();
         let operations_for_retry = self.operations.clone();
         let operation_for_retry = operation.clone();
 
@@ -2804,10 +2845,6 @@ impl PipelineHandle {
                         break;
                     }
                     chunk = audio_rx.recv() => {
-                        if let (Some(archive), Some(data)) = (&archive, chunk.as_ref()) {
-                            archive.lock().unwrap_or_else(|error| error.into_inner())
-                                .append(data);
-                        }
                         if let Some(error) = capture_status.error() {
                             if let Some(user_error) = latch_stt_task_error_if_active(
                                 abort_flag_ref.as_ref(),
@@ -2822,7 +2859,11 @@ impl PipelineHandle {
                         }
                         match chunk {
                             Some(data) => {
-                                if let Err(error) = provider.send_audio(&data).await {
+                                let send = tokio::select! {
+                                    _ = stt_control.abort.notified() => break,
+                                    send = provider.send_audio(&data) => send,
+                                };
+                                if let Err(error) = send {
                                     tracing::error!("STT send audio failed");
                                     if let Some(epoch) = stt_session_epoch.as_deref() {
                                         crate::error::emit_owned_cloud_session_invalid(
@@ -2999,19 +3040,6 @@ impl PipelineHandle {
             }
 
             if let Some(error) = capture_status.error() {
-                crate::audio::interrupted_tail::drain(
-                    &mut audio_rx,
-                    operation_for_retry.cancel_receiver(),
-                    |data| {
-                        if let Some(archive) = &archive {
-                            archive
-                                .lock()
-                                .unwrap_or_else(|error| error.into_inner())
-                                .append(&data);
-                        }
-                    },
-                )
-                .await;
                 if let Some(audio) = provider.take_retry_audio() {
                     let published =
                         operations_for_retry.update_if_active(&operation_for_retry, || {
@@ -3045,16 +3073,39 @@ impl PipelineHandle {
                     let _ = app_handle.emit("pipeline:error", user_error);
                 }
             }
+            let failure_latched = stt_error_ref
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .as_ref()
+                .is_some_and(|(session_id, _)| *session_id == stt_control.id);
+            if failure_latched
+                && should_finalize_stt_task(
+                    abort_flag_ref.as_ref(),
+                    active_session_id_ref.as_ref(),
+                    stt_control.id,
+                )
+            {
+                let failed_session_id = stt_control.id;
+                tokio::spawn(async move {
+                    if let Err(error) = failure_pipeline
+                        .stop_recording(Some(failed_session_id))
+                        .await
+                    {
+                        tracing::error!("Failed to stop recording after an STT error: {error}");
+                    }
+                });
+            }
+            if failure_latched || active_session_id_ref.load(Ordering::SeqCst) == 0 {
+                // Wait for the microphone callback to finish writing to the local archive.
+                crate::audio::interrupted_tail::drain(
+                    &mut audio_rx,
+                    operation_for_retry.cancel_receiver(),
+                    |_| {},
+                )
+                .await;
+            }
             // Signal that STT processing is complete
             stt_control.done.notify_one();
-            if capture_status.error().is_some() {
-                if let Err(error) = capture_failure_pipeline
-                    .stop_recording(Some(stt_control.id))
-                    .await
-                {
-                    tracing::error!("Failed to clean up interrupted audio capture: {error}");
-                }
-            }
         });
 
         let deadline_pipeline = self.clone();
@@ -3266,18 +3317,24 @@ impl PipelineHandle {
             }
             *handle = None;
         }
-        let selection_result = if config_data.selected_text_enabled && !capture_failed {
-            tokio::time::sleep(std::time::Duration::from_millis(
-                SELECTED_TEXT_CAPTURE_DELAY_MS,
-            ))
-            .await;
-            tokio::task::block_in_place(|| self.capture_selected_text(&operation))
-        } else {
-            Ok(crate::selection::SelectionReceipt {
-                text: None,
-                restoration_error: None,
-            })
-        };
+        let stt_failed = self
+            .stt_error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_some();
+        let selection_result =
+            if config_data.selected_text_enabled && !capture_failed && !stt_failed {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    SELECTED_TEXT_CAPTURE_DELAY_MS,
+                ))
+                .await;
+                tokio::task::block_in_place(|| self.capture_selected_text(&operation))
+            } else {
+                Ok(crate::selection::SelectionReceipt {
+                    text: None,
+                    restoration_error: None,
+                })
+            };
         let selected_text = match selection_result {
             Ok(receipt) => {
                 *self
@@ -3448,6 +3505,7 @@ impl PipelineHandle {
                 if let Some(control) = &stt_control {
                     self.clear_stt_session(control.id);
                 }
+                self.finish_operation(&operation);
                 return Ok(());
             }
         };
@@ -3655,10 +3713,14 @@ impl PipelineHandle {
                     .is_ok()
                 {
                     control.abort.notify_one();
-                    let _ = self
-                        .app_handle
-                        .emit("pipeline:error", error.to_user_error());
-                    self.finish_operation(operation);
+                    let user_error = error.to_user_error();
+                    let _ = self.app_handle.emit("pipeline:error", &user_error);
+                    let _ = crate::stt_finalize::wait_for_completion(
+                        &control.done,
+                        std::time::Duration::from_secs(3),
+                    )
+                    .await;
+                    return Ok(SttWaitOutcome::ProviderFailed(user_error.code));
                 }
                 return Ok(SttWaitOutcome::Interrupted);
             }
@@ -3673,7 +3735,6 @@ impl PipelineHandle {
                 return Ok(SttWaitOutcome::Interrupted);
             }
             if let Some(error) = take_matching_stt_error(&self.stt_error, control.id) {
-                self.finish_operation(operation);
                 return Ok(SttWaitOutcome::ProviderFailed(error.code));
             }
         } else {
@@ -3704,13 +3765,11 @@ impl PipelineHandle {
                     },
                 );
                 tracing::warn!("Speech recognition completed without text despite captured audio");
-                self.finish_operation(operation);
                 return Ok(outcome);
             }
             let _ = self
                 .app_handle
                 .emit("pipeline:error", no_speech_user_error());
-            self.finish_operation(operation);
             return Ok(SttWaitOutcome::NoSpeech);
         }
 
@@ -5282,21 +5341,31 @@ mod tests {
     }
 
     #[test]
-    fn microphone_failure_preserves_queued_audio_before_reporting_failure() {
+    fn failed_take_archive_is_persisted_before_the_pipeline_returns_to_idle() {
         let source = include_str!("pipeline.rs");
-        let branch = source
-            .split("chunk = audio_rx.recv() => {")
+        let stop = source
+            .split("let raw_text = match outcome {")
             .nth(1)
             .unwrap()
-            .split("transcript = provider.recv_transcript()")
+            .split("let voice_intent =")
             .next()
             .unwrap();
         assert!(
-            branch.find("archive").unwrap()
-                < branch
-                    .find("if let Some(error) = capture_status.error()")
-                    .unwrap()
+            stop.find("save_recoverable_take").unwrap() < stop.find("finish_operation").unwrap()
         );
+        let wait = source
+            .split("    async fn wait_for_stt(")
+            .nth(1)
+            .unwrap()
+            .split("    async fn polish_text(")
+            .next()
+            .unwrap();
+        assert!(!wait.contains("finish_operation"));
+    }
+
+    #[test]
+    fn microphone_failure_keeps_the_existing_in_memory_retry() {
+        let source = include_str!("pipeline.rs");
         let finalization = source
             .split("// Signal that STT processing is complete")
             .next()
@@ -6148,9 +6217,10 @@ mod tests {
     }
 
     #[test]
-    fn dismissed_takes_offer_undo_only_with_file_based_recognition() {
+    fn saved_audio_supports_qwen_replay_and_the_existing_file_providers() {
         for provider in [
             "apple-speech",
+            "aliyun-qwen3-asr",
             "custom-whisper",
             "openai-whisper",
             "groq-whisper",

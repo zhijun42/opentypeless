@@ -1001,7 +1001,7 @@
     "saveAudioDescription": "Speichert fertige Diktate lokal mit dem Verlauf. Beim Löschen des Verlaufs wird das Audio mit gelöscht. Benötigt Speicherplatz; kein Upload.",
     "retryRecording": "Aufnahme erneut erkennen",
     "retryDescription": "Erkennt die Aufnahme mit dem ausgewählten Dienst erneut und kopiert das Ergebnis. Gebühren sind möglich. Keine KI-Überarbeitung, Übersetzung oder Eingabe in andere Apps. Unvollständige Einträge werden ergänzt, vorhandene Transkripte bleiben erhalten.",
-    "retryUnsupported": "Wähle Apple Speech oder einen dateibasierten Whisper-Dienst unter Modelle.",
+    "retryUnsupported": "Wähle unter Modelle Apple Speech, Qwen3 Realtime ASR oder einen dateibasierten Whisper-Dienst.",
     "retryBusy": "Beende zuerst die aktuelle Sprachoperation.",
     "retryCancelled": "Wiederholung abgebrochen. Keine automatische Eingabe.",
     "retryMissingAudio": "Für diesen Eintrag ist keine Aufnahme mehr gespeichert.",

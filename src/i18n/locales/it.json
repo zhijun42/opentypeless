@@ -1001,7 +1001,7 @@
     "saveAudioDescription": "Salva localmente l'audio delle dettature completate con la cronologia. Eliminando la cronologia si elimina l'audio. Usa spazio su disco; nessun caricamento.",
     "retryRecording": "Riconosci di nuovo la registrazione",
     "retryDescription": "Usa il servizio selezionato per riconoscere la registrazione e copiare il risultato. Può comportare costi. Senza revisione IA, traduzione o inserimento in altre app. Le voci incomplete vengono completate; le trascrizioni esistenti restano invariate.",
-    "retryUnsupported": "Scegli Apple Speech o Whisper basato su file nei modelli.",
+    "retryUnsupported": "Scegli Apple Speech, Qwen3 Realtime ASR o Whisper basato su file nei modelli.",
     "retryBusy": "Termina prima l'operazione vocale corrente.",
     "retryCancelled": "Nuovo tentativo annullato. Nessun inserimento automatico.",
     "retryMissingAudio": "Questa voce non ha più una registrazione salvata.",

@@ -24,8 +24,11 @@ pub const ALIYUN_QWEN3_ASR_CHINA_URL: &str =
 pub const ALIYUN_QWEN3_ASR_INTERNATIONAL_URL: &str =
     "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime";
 const AUDIO_CHUNK_BYTES: usize = 3200;
+const AUDIO_CHUNK_DURATION: Duration = Duration::from_millis(100);
 const INITIAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const FINISH_RESPONSE_TIMEOUT: Duration = Duration::from_secs(8);
+pub(crate) const EARLY_CLOSE_MESSAGE: &str =
+    "Aliyun Qwen3 ASR closed before completing the transcription";
 
 enum ServerEvent {
     Transcript(TranscriptEvent),
@@ -366,15 +369,63 @@ impl SttProvider for AliyunQwen3AsrProvider {
                     _ => Ok(None),
                 }
             }
-            Some(Ok(Message::Close(_))) | None => Ok(None),
-            Some(Err(error)) => Ok(Some(TranscriptEvent::Error {
-                message: error.to_string(),
-            })),
+            Some(Ok(Message::Close(_))) | None => {
+                Err(AppError::Network(EARLY_CLOSE_MESSAGE.into()))
+            }
+            Some(Err(error)) => Err(AppError::Network(error.to_string())),
             _ => Ok(None),
         }
     }
 
     async fn disconnect(&mut self) -> Result<Option<String>, AppError> {
+        self.finish_session(false).await
+    }
+
+    async fn recognize_saved_pcm(
+        &mut self,
+        config: &SttConfig,
+        pcm: &[u8],
+    ) -> Result<Option<String>, AppError> {
+        let mut chunks = pcm.chunks(AUDIO_CHUNK_BYTES);
+        let timeout = AUDIO_CHUNK_DURATION * chunks.len() as u32 + Duration::from_secs(30);
+        tokio::time::timeout(timeout, async {
+            self.connect(config).await?;
+            let mut ticker = tokio::time::interval(AUDIO_CHUNK_DURATION);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut segments = Vec::new();
+            // Finalized segments may arrive before the saved recording has finished playing.
+            loop {
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        let Some(chunk) = chunks.next() else { break };
+                        self.send_audio(chunk).await?;
+                    }
+                    event = self.recv_transcript() => match event? {
+                        Some(TranscriptEvent::Final { text, .. }) => segments.push(text),
+                        Some(TranscriptEvent::Error { message }) => return Err(AppError::Config(message)),
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(tail) = self.finish_session(true).await? {
+                segments.push(tail);
+            }
+            Ok((!segments.is_empty()).then(|| segments.join(" ")))
+        })
+        .await
+        .map_err(|_| AppError::Timeout(timeout))?
+    }
+
+    fn name(&self) -> &str {
+        "Aliyun Qwen3 Realtime ASR"
+    }
+}
+
+impl AliyunQwen3AsrProvider {
+    async fn finish_session(
+        &mut self,
+        require_confirmation: bool,
+    ) -> Result<Option<String>, AppError> {
         self.flush_pending_audio().await?;
         let had_audio = self.submitted_bytes > 0;
         self.record_audio_usage();
@@ -418,9 +469,7 @@ impl SttProvider for AliyunQwen3AsrProvider {
                     }
                 }
                 Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
-                    incomplete = Some(AppError::Network(
-                        "Aliyun Qwen3 ASR closed before completing the transcription".into(),
-                    ));
+                    incomplete = Some(AppError::Network(EARLY_CLOSE_MESSAGE.into()));
                     break;
                 }
                 Err(_) => break,
@@ -429,17 +478,13 @@ impl SttProvider for AliyunQwen3AsrProvider {
             }
         }
         let _ = ws.close(None).await;
-        if had_audio && !self.received_final && final_texts.is_empty() {
+        if require_confirmation || (had_audio && !self.received_final && final_texts.is_empty()) {
             if let Some(error) = incomplete {
                 return Err(error);
             }
         }
         tracing::info!("Aliyun Qwen3 ASR disconnected");
         Ok((!final_texts.is_empty()).then(|| final_texts.join(" ")))
-    }
-
-    fn name(&self) -> &str {
-        "Aliyun Qwen3 Realtime ASR"
     }
 }
 
@@ -461,6 +506,40 @@ mod tests {
             managed_audio: None,
             provider_region: None,
         }
+    }
+
+    async fn save_failed_recording(size: usize) -> (crate::storage::HistoryStore, i64) {
+        use crate::storage::{HistoryEntry, HistoryRetentionPolicy, HistoryStore};
+
+        let store = HistoryStore::new(":memory:".into()).unwrap();
+        let entry: HistoryEntry = serde_json::from_value(serde_json::json!({
+            "id": 0,
+            "created_at": "2026-12-03T20:46:51",
+            "context_profile_id": "general.native",
+            "context_label": "Test",
+            "context_icon_key": "general",
+            "context_family": "general",
+            "browser_access_status": "not_applicable",
+            "provider_kind": "local",
+            "raw_text": "",
+            "polished_text": "",
+            "active_scene_prompt_truncated": false,
+            "output_status": "recognition_failed",
+            "output_error": "stt_connection_failed",
+        }))
+        .unwrap();
+        let mut archive = crate::audio::archive::ArchiveBuffer::default();
+        archive.append(&vec![0; size]);
+        let id = store
+            .add_with_audio(
+                entry,
+                &HistoryRetentionPolicy::default(),
+                archive.take_wav(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        (store, id)
     }
 
     #[test]
@@ -563,6 +642,97 @@ mod tests {
         provider.send_audio(&[0; 3200]).await.unwrap();
         let error = provider.disconnect().await.unwrap_err();
         assert_eq!(error.to_user_error().code, "stt_connection_failed");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn saved_audio_replay_keeps_confirmed_segments_before_and_after_finish() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            ws.send(Message::Text(r#"{"type":"session.created"}"#.into()))
+                .await
+                .unwrap();
+            ws.next().await.unwrap().unwrap();
+            ws.send(Message::Text(r#"{"type":"session.updated"}"#.into()))
+                .await
+                .unwrap();
+            let early = Message::Text(r#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"第一段"}"#.into());
+            for size in [AUDIO_CHUNK_BYTES, 320] {
+                let frame = ws.next().await.unwrap().unwrap().into_text().unwrap();
+                let frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
+                assert_eq!(frame["type"], "input_audio_buffer.append");
+                assert_eq!(
+                    STANDARD
+                        .decode(frame["audio"].as_str().unwrap())
+                        .unwrap()
+                        .len(),
+                    size
+                );
+                if size == AUDIO_CHUNK_BYTES {
+                    ws.send(early.clone()).await.unwrap();
+                }
+            }
+            let finish = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert!(finish.contains("session.finish"));
+            ws.send(early).await.unwrap();
+            ws.send(Message::Text(r#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"b","transcript":"second segment"}"#.into())).await.unwrap();
+            ws.send(Message::Text(r#"{"type":"session.finished"}"#.into()))
+                .await
+                .unwrap();
+        });
+        let mut provider = AliyunQwen3AsrProvider::with_url(format!("ws://{address}"));
+        let (history, id) = save_failed_recording(AUDIO_CHUNK_BYTES + 320).await;
+        let saved = history.read_audio(id).await.unwrap().unwrap();
+        let pcm = crate::audio::archive::decode_archive_wav(&saved).unwrap();
+        let recovered = provider
+            .recognize_saved_pcm(&test_config(None), pcm)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered, "第一段 second segment");
+        assert!(history.complete_recovered(id, &recovered).await.unwrap());
+        let row = history.get(id).await.unwrap().unwrap();
+        assert_eq!(row.raw_text, recovered);
+        assert!(row.output_status.is_none());
+        assert_eq!(history.read_audio(id).await.unwrap(), Some(saved));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn saved_audio_retry_fails_if_the_socket_closes_before_confirmation() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            ws.send(Message::Text(r#"{"type":"session.created"}"#.into()))
+                .await
+                .unwrap();
+            ws.next().await.unwrap().unwrap();
+            ws.send(Message::Text(r#"{"type":"session.updated"}"#.into()))
+                .await
+                .unwrap();
+            ws.next().await.unwrap().unwrap();
+            let finish = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert!(finish.contains("session.finish"));
+            ws.send(Message::Text(r#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"only an early segment"}"#.into())).await.unwrap();
+            ws.close(None).await.unwrap();
+        });
+        let mut provider = AliyunQwen3AsrProvider::with_url(format!("ws://{address}"));
+        let (history, id) = save_failed_recording(AUDIO_CHUNK_BYTES).await;
+        let saved = history.read_audio(id).await.unwrap().unwrap();
+        let pcm = crate::audio::archive::decode_archive_wav(&saved).unwrap();
+        let error = provider
+            .recognize_saved_pcm(&test_config(None), pcm)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_user_error().code, "stt_connection_failed");
+        let row = history.get(id).await.unwrap().unwrap();
+        assert_eq!(row.output_status.as_deref(), Some("recognition_failed"));
+        assert_eq!(history.read_audio(id).await.unwrap(), Some(saved));
         server.await.unwrap();
     }
 

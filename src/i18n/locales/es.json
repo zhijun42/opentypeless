@@ -1001,7 +1001,7 @@
     "saveAudioDescription": "Guarda el audio del dictado terminado localmente con su historial. Al borrar el historial se borra el audio. Usa espacio en disco; no se sube.",
     "retryRecording": "Reconocer la grabación de nuevo",
     "retryDescription": "Usa el servicio seleccionado para reconocer esta grabación y copiar el resultado. Puede generar cargos. No usa pulido IA, traducción ni inserción en otra app. Las entradas incompletas se completan; las transcripciones existentes se conservan.",
-    "retryUnsupported": "Elige Apple Speech o Whisper por archivos en Modelos.",
+    "retryUnsupported": "Elige Apple Speech, Qwen3 Realtime ASR o Whisper por archivos en Modelos.",
     "retryBusy": "Termina primero la operación de voz actual.",
     "retryCancelled": "Reintento cancelado. No habrá inserción automática.",
     "retryMissingAudio": "Esta entrada ya no tiene una grabación guardada.",

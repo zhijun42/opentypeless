@@ -1001,7 +1001,7 @@
     "saveAudioDescription": "完成した音声入力の録音を履歴とともにローカル保存します。履歴の削除で録音も削除されます。ディスクを使用し、アップロードしません。",
     "retryRecording": "録音を再認識",
     "retryDescription": "選択中の音声サービスで録音を再認識し、結果をコピーします。料金が発生する場合があります。整文・翻訳や他のアプリへの挿入は行いません。未完了の記録には結果を補完し、既存の文字起こしは上書きしません。",
-    "retryUnsupported": "モデルで Apple Speech またはファイル式 Whisper を選択してください。",
+    "retryUnsupported": "モデルで Apple Speech、Qwen3 Realtime ASR、またはファイル式 Whisper を選択してください。",
     "retryBusy": "現在の音声操作を終了してください。",
     "retryCancelled": "再試行をキャンセルしました。自動挿入はしません。",
     "retryMissingAudio": "この履歴には保存された録音がありません。",

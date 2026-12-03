@@ -1001,7 +1001,7 @@
     "saveAudioDescription": "将完成的口述录音与历史记录保存在本机，删除历史时一起删除。会占用磁盘空间，不上传。",
     "retryRecording": "重新识别录音",
     "retryDescription": "使用当前选择的语音服务重新识别此录音并复制结果，可能产生服务费用。不执行润色或翻译，也不自动写入其他应用。未完成的记录会补上识别结果，已有转录不会被覆盖。",
-    "retryUnsupported": "请先在模型页选择 Apple Speech 或文件式 Whisper 服务。",
+    "retryUnsupported": "请先在模型页选择 Apple Speech、Qwen3 实时语音识别或文件式 Whisper 服务。",
     "retryBusy": "请先结束当前语音操作。",
     "retryCancelled": "已取消重试，不会自动写入结果。",
     "retryMissingAudio": "这条记录已没有保存的录音。",
