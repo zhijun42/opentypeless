@@ -942,12 +942,6 @@
     "saveCorrection": "Enregistrer la correction",
     "correctionCreated": "Correction créée",
     "failedToCreateCorrection": "Impossible de créer la correction",
-    "needsBrowserAccess": "accès navigateur requis",
-    "providers": {
-      "managed_cloud": "Cloud",
-      "byok": "BYOK",
-      "local": "Local"
-    },
     "outputStatus": {
       "partial": "Résultat partiel",
       "fallback": "Sortie de secours",

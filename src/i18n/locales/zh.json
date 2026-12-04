@@ -942,12 +942,6 @@
     "saveCorrection": "保存纠正",
     "correctionCreated": "纠正规则已创建",
     "failedToCreateCorrection": "创建纠正规则失败",
-    "needsBrowserAccess": "需要浏览器访问",
-    "providers": {
-      "managed_cloud": "云端",
-      "byok": "自有模型",
-      "local": "本地"
-    },
     "outputStatus": {
       "partial": "部分结果",
       "fallback": "已回退输出",

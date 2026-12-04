@@ -942,12 +942,6 @@
     "saveCorrection": "修正を保存",
     "correctionCreated": "修正ルールを作成しました",
     "failedToCreateCorrection": "修正ルールの作成に失敗しました",
-    "needsBrowserAccess": "ブラウザアクセスが必要",
-    "providers": {
-      "managed_cloud": "クラウド",
-      "byok": "BYOK",
-      "local": "ローカル"
-    },
     "outputStatus": {
       "partial": "部分的な結果",
       "fallback": "代替出力",

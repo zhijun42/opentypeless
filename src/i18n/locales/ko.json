@@ -942,12 +942,6 @@
     "saveCorrection": "교정 저장",
     "correctionCreated": "교정 규칙을 만들었습니다",
     "failedToCreateCorrection": "교정 규칙을 만들지 못했습니다",
-    "needsBrowserAccess": "브라우저 접근 필요",
-    "providers": {
-      "managed_cloud": "클라우드",
-      "byok": "BYOK",
-      "local": "로컬"
-    },
     "outputStatus": {
       "partial": "부분 결과",
       "fallback": "대체 출력",

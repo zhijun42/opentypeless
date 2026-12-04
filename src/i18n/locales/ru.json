@@ -942,12 +942,6 @@
     "saveCorrection": "Сохранить исправление",
     "correctionCreated": "Исправление создано",
     "failedToCreateCorrection": "Не удалось создать исправление",
-    "needsBrowserAccess": "нужен доступ к браузеру",
-    "providers": {
-      "managed_cloud": "Облако",
-      "byok": "BYOK",
-      "local": "Локально"
-    },
     "outputStatus": {
       "partial": "Частичный результат",
       "fallback": "Резервный вывод",

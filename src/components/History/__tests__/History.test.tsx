@@ -97,6 +97,18 @@ const askEntry: HistoryEntry = {
 }
 
 describe('History page', () => {
+  it('shows the transcript without app context or provider metadata', () => {
+    useAppStore.setState({
+      history: [{ ...entry, context_label: 'General', provider_kind: 'byok' }],
+    })
+    render(<History />)
+
+    const transcript = screen.getByText(entry.polished_text)
+    const row = transcript.closest('[data-history-state]')
+    expect(row).toBeInTheDocument()
+    expect(row).not.toHaveTextContent(/General|BYOK|history\.providers\.byok/i)
+  })
+
   it('distinguishes a marked empty recognition from older interrupted records', () => {
     useAppStore.setState({
       history: [

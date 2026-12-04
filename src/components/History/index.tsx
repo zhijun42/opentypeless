@@ -32,7 +32,6 @@ import { Modal } from '../shared/Modal'
 import { Tooltip } from '../shared/Tooltip'
 import { PageContainer, PageHeader } from '../shared/Page'
 import { Select } from '../shared/Select'
-import { AppContextMeta } from './AppContextMeta'
 import { CreateCorrectionDialog } from './CreateCorrectionDialog'
 import { HistoryItemText } from './HistoryItemText'
 import { historyItemState, historyTranscript } from './historyItemState'
@@ -586,14 +585,6 @@ export function History() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <HistoryItemText entry={entry} />
-                      <AppContextMeta
-                        iconKey={entry.context_icon_key}
-                        family={entry.context_family}
-                        label={entry.context_label}
-                        time=""
-                        providerKind={entry.provider_kind}
-                        browserAccessStatus={entry.browser_access_status}
-                      />
                       {entry.output_status && outputStatusLabel(entry.output_status) && (
                         <p
                           className={`mt-1 break-words text-[11px] leading-snug ${entry.output_status === 'copied' ? 'text-text-tertiary' : 'text-warning'}`}
