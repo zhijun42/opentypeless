@@ -56,6 +56,7 @@ pub mod storage;
 pub mod stt;
 pub mod stt_finalize;
 mod system_input_recovery;
+mod transcript_revisions;
 pub mod tray;
 mod update_archive;
 mod update_install_request;
@@ -2154,6 +2155,8 @@ pub fn run() {
             app.manage(practice_shortcut::PracticeShortcutLease::default());
             app.manage(dictionary_store);
             app.manage(edit_learning::EditLearningState::default());
+            #[cfg(target_os = "macos")]
+            app.manage(transcript_revisions::RevisionWatchers::default());
             app.manage(app_mapping_store);
             app.manage(shared_client);
             app.manage(context_detector);
@@ -2494,6 +2497,10 @@ pub fn run() {
             commands::stt::bench_stt_connection,
             commands::llm::fetch_llm_models,
             commands::history::get_history,
+            commands::history::get_transcript_revision,
+            commands::history::get_transcript_revisions,
+            commands::history::update_transcript_revision,
+            commands::history::list_recurring_transcript_revisions,
             commands::history::get_cloud_backup_history,
             commands::backup::get_cloud_backup_snapshot,
             commands::history::search_history_page,

@@ -780,6 +780,37 @@ export async function getHistory(limit: number, offset: number): Promise<History
   return invoke('get_history', { limit, offset })
 }
 
+export interface TranscriptRevision {
+  text: string
+  segment: string | null
+  status: 'pending' | 'submitted' | 'manual'
+}
+
+export interface RecurringTranscriptRevision {
+  before: string
+  after: string
+  count: number
+}
+
+export function getTranscriptRevision(id: number): Promise<TranscriptRevision | null> {
+  return invoke('get_transcript_revision', { id })
+}
+
+export function getTranscriptRevisions(ids: number[]): Promise<Record<number, TranscriptRevision>> {
+  return invoke('get_transcript_revisions', { ids })
+}
+
+export function updateTranscriptRevision(
+  id: number,
+  update: { action: 'save'; text: string } | { action: 'confirm' | 'delete' },
+): Promise<TranscriptRevision | null> {
+  return invoke('update_transcript_revision', { id, update })
+}
+
+export function listRecurringTranscriptRevisions(): Promise<RecurringTranscriptRevision[]> {
+  return invoke('list_recurring_transcript_revisions')
+}
+
 export async function getCloudBackupHistory(): Promise<HistoryEntry[]> {
   const history = await invoke<unknown>('get_cloud_backup_history')
   if (!Array.isArray(history) || !validBackupHistory(history)) {

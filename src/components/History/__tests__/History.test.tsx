@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chooseOption, selectedValue } from '../../shared/__tests__/selectTestUtils'
 import { useAppStore, type HistoryEntry } from '../../../stores/appStore'
@@ -9,12 +9,16 @@ import {
   deleteHistoryEntry,
   exportHistoryAudio,
   getCorrectionRules,
+  getTranscriptRevision,
+  getTranscriptRevisions,
   getConfig,
   pruneHistoryRetention,
   updateConfig,
   searchHistoryPage,
+  updateTranscriptRevision,
 } from '../../../lib/tauri'
 import { History } from '../index'
+import { TranscriptRevisionDiff } from '../TranscriptRevisionDiff'
 import { toast } from '../../toast-service'
 import { readSavedAskAnswer as showSavedAskAnswer } from '../../../lib/savedAskAnswer'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -46,6 +50,9 @@ vi.mock('react-i18next', async (importOriginal) => ({
 
 vi.mock('../../../lib/tauri', () => ({
   searchHistoryPage: vi.fn(),
+  getTranscriptRevision: vi.fn().mockResolvedValue(null),
+  getTranscriptRevisions: vi.fn().mockResolvedValue({}),
+  updateTranscriptRevision: vi.fn(),
   exportHistoryAudio: vi.fn().mockResolvedValue('/Downloads/recording.wav'),
   addCorrectionRule: vi.fn().mockResolvedValue(undefined),
   clearHistory: vi.fn().mockResolvedValue(undefined),
@@ -107,6 +114,100 @@ describe('History page', () => {
     const row = transcript.closest('[data-history-state]')
     expect(row).toBeInTheDocument()
     expect(row).not.toHaveTextContent(/General|BYOK|history\.providers\.byok/i)
+  })
+
+  it('shows a pending draft and confirms the exact revision attached to the dictation', async () => {
+    useAppStore.setState({ history: [entry] })
+    const revision = {
+      text: 'OpenTypeless revision',
+      segment: 'revision',
+      status: 'pending',
+    } as const
+    vi.mocked(getTranscriptRevisions).mockResolvedValue({ [entry.id]: revision })
+    vi.mocked(getTranscriptRevision).mockResolvedValueOnce(revision)
+    vi.mocked(updateTranscriptRevision).mockResolvedValueOnce({ ...revision, status: 'submitted' })
+    render(<History />)
+
+    const status = await screen.findByRole('button', { name: 'revisions.pending' })
+    expect(screen.getByText('revisions.inserted').nextElementSibling).toHaveTextContent(
+      entry.polished_text,
+    )
+    expect(status.parentElement?.nextElementSibling?.textContent).toBe(revision.segment)
+    expect(screen.queryByText(revision.text)).toBeNull()
+    expect(getTranscriptRevision).not.toHaveBeenCalled()
+    fireEvent.click(status)
+    const dialog = screen.getByRole('dialog')
+    expect(await within(dialog).findByText('revisions.pending')).toBeInTheDocument()
+    expect(within(dialog).getByText('revisions.fullDraft')).toBeInTheDocument()
+    expect(screen.getByText(entry.raw_text)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'revisions.confirmSubmitted' }))
+
+    expect(await within(dialog).findByText('revisions.submitted')).toBeInTheDocument()
+    expect(updateTranscriptRevision).toHaveBeenCalledWith(entry.id, { action: 'confirm' })
+    vi.mocked(getTranscriptRevisions).mockResolvedValue({})
+  })
+
+  it('highlights only changes in the matching mixed-language fragment', () => {
+    const before = '我用clock整理文档，明天一起测试。'
+    const segment = '我用Claude整理文档，明天测试新版。'
+    const text = `先看需求。${segment}请回复收到。`
+    const { container } = render(
+      <TranscriptRevisionDiff before={before} revision={{ text, segment, status: 'submitted' }} />,
+    )
+    expect(screen.getByText('revisions.inserted').nextElementSibling).toHaveTextContent(before)
+    expect(screen.getByText('revisions.submitted').nextElementSibling?.textContent).toBe(segment)
+    expect(Array.from(container.querySelectorAll('del'), (node) => node.textContent)).toEqual([
+      'clock',
+      '一起',
+    ])
+    expect(Array.from(container.querySelectorAll('ins'), (node) => node.textContent)).toEqual([
+      'Claude',
+      '新版',
+    ])
+  })
+
+  it('shows one copy of each unchanged dictation when they were sent together', async () => {
+    const first = { ...entry, polished_text: '第一段听写。' }
+    const second = { ...entry, id: 3, polished_text: '第二段听写。' }
+    const text = `${first.polished_text} ${second.polished_text}`
+    useAppStore.setState({ history: [first, second] })
+    vi.mocked(getTranscriptRevisions).mockResolvedValue({
+      [first.id]: { text, segment: first.polished_text, status: 'pending' },
+      [second.id]: { text, segment: second.polished_text, status: 'submitted' },
+    })
+    render(<History />)
+
+    await waitFor(() => {
+      const statuses = [
+        screen.getByRole('button', { name: 'revisions.pendingSameAsOutput' }),
+        screen.getByRole('button', { name: 'revisions.sameAsOutput' }),
+      ]
+      expect(
+        statuses
+          .map((status) => {
+            const row = status.closest<HTMLElement>('[data-history-state]')!
+            const text = within(row).getByText('revisions.inserted').nextElementSibling?.textContent
+            expect(row.querySelectorAll('p')).toHaveLength(1)
+            expect(row.querySelector('del, ins')).toBeNull()
+            return text
+          })
+          .sort(),
+      ).toEqual([first.polished_text, second.polished_text].sort())
+    })
+    expect(screen.queryByText(text)).toBeNull()
+    vi.mocked(getTranscriptRevisions).mockResolvedValue({})
+  })
+
+  it('keeps unrelated draft text out of the diff when the fragment is unavailable', () => {
+    const { container } = render(
+      <TranscriptRevisionDiff
+        before="Original dictation"
+        revision={{ text: 'Unaligned full draft', segment: null, status: 'pending' }}
+      />,
+    )
+    expect(screen.getByText('revisions.fragmentUnavailable')).toBeInTheDocument()
+    expect(screen.queryByText('Unaligned full draft')).toBeNull()
+    expect(container.querySelector('del, ins')).toBeNull()
   })
 
   it('distinguishes a marked empty recognition from older interrupted records', () => {

@@ -941,6 +941,7 @@ struct PolishTextOutcome {
     history_output_status: Option<String>,
     history_output_error: Option<String>,
     voice_execution: Option<crate::voice_intent::executor::VoiceExecutionResult>,
+    revision_target: Option<crate::transcript_revisions::CaptureTarget>,
 }
 
 pub(crate) struct AskVoiceDraftOutcome {
@@ -1374,6 +1375,7 @@ impl PolishTextOutcome {
             history_output_status: None,
             history_output_error: None,
             voice_execution: None,
+            revision_target: None,
         }
     }
 
@@ -1389,6 +1391,7 @@ impl PolishTextOutcome {
             history_output_status: Some(status.to_string()),
             history_output_error: Some(error.into()),
             voice_execution: None,
+            revision_target: None,
         }
     }
 
@@ -1405,7 +1408,15 @@ impl PolishTextOutcome {
             history_output_status,
             history_output_error,
             voice_execution: Some(execution),
+            revision_target: None,
         }
+    }
+
+    fn at_output_target(mut self, config: &storage::AppConfig, target: &TargetAppGuard) -> Self {
+        if config.history_enabled && outcome_inserted_into_field(&self) {
+            self.revision_target = crate::transcript_revisions::CaptureTarget::from_output(target);
+        }
+        self
     }
 }
 
@@ -3616,13 +3627,11 @@ impl PipelineHandle {
                 .await;
             }
         }
-        if !operation.is_cancelled()
+        let queue_pending = !operation.is_cancelled()
             && voice_mode == crate::voice_intent::VoiceMode::Dictate
             && config.insertion_strategy != "clipboardCopyOnly"
-            && pending_dictation_needed(&polish_outcome)
-        {
-            crate::pending_transcript::queue(&self.app_handle, &polish_outcome.final_text);
-        }
+            && pending_dictation_needed(&polish_outcome);
+        let revision_target = polish_outcome.revision_target;
         let final_text = polish_outcome.final_text;
         let llm_elapsed = polish_outcome.llm_elapsed;
 
@@ -3670,22 +3679,36 @@ impl PipelineHandle {
             )
             .await;
         } else {
-            self.save_history(
-                &raw_text,
-                &final_text,
-                &app_ctx,
-                duration_ms,
-                &config,
-                HistorySaveContext {
-                    voice_mode,
-                    audio: take_archived_wav(recording_archive),
-                    output: HistoryOutputMetadata {
-                        status: polish_outcome.history_output_status,
-                        error: polish_outcome.history_output_error,
+            let history_id = self
+                .save_history(
+                    &raw_text,
+                    &final_text,
+                    &app_ctx,
+                    duration_ms,
+                    &config,
+                    HistorySaveContext {
+                        voice_mode,
+                        audio: take_archived_wav(recording_archive),
+                        output: HistoryOutputMetadata {
+                            status: polish_outcome.history_output_status,
+                            error: polish_outcome.history_output_error,
+                        },
                     },
-                },
-            )
-            .await;
+                )
+                .await;
+            if !operation.is_cancelled() && voice_mode == crate::voice_intent::VoiceMode::Dictate {
+                if let (Some(id), Some(target)) = (history_id, revision_target) {
+                    crate::transcript_revisions::register(
+                        &self.app_handle,
+                        id,
+                        &final_text,
+                        target,
+                    );
+                }
+                if queue_pending {
+                    crate::pending_transcript::queue(&self.app_handle, &final_text, history_id);
+                }
+            }
         }
 
         if let Some(control) = &stt_control {
@@ -3920,7 +3943,9 @@ impl PipelineHandle {
                 history_output_status: output_metadata.status,
                 history_output_error: output_metadata.error,
                 voice_execution: None,
-            };
+                revision_target: None,
+            }
+            .at_output_target(config, &target);
         }
 
         if !self.set_operation_state(operation, PipelineState::Polishing) {
@@ -4225,7 +4250,8 @@ impl PipelineHandle {
                                 error,
                             );
                         }
-                        return PolishTextOutcome::normal(response.polished_text, elapsed);
+                        return PolishTextOutcome::normal(response.polished_text, elapsed)
+                            .at_output_target(config, &app_ctx.target_guard);
                     }
                     if report.target_lost {
                         let reason = report.error_message.clone().unwrap_or_else(|| {
@@ -4277,6 +4303,7 @@ impl PipelineHandle {
                         history_output_status: metadata.status,
                         history_output_error: metadata.error,
                         voice_execution: None,
+                        revision_target: None,
                     };
                 }
                 let selected_text_available = if voice_intent.placement
@@ -4338,6 +4365,7 @@ impl PipelineHandle {
                     metadata.status,
                     metadata.error,
                 )
+                .at_output_target(config, &target)
             }
             Err(e) => {
                 if let Some(epoch) = session_epoch.as_deref() {
@@ -4428,7 +4456,9 @@ impl PipelineHandle {
                     history_output_status: output_metadata.status,
                     history_output_error: output_metadata.error,
                     voice_execution: None,
+                    revision_target: None,
                 }
+                .at_output_target(config, &target)
             }
         };
 

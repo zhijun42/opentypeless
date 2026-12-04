@@ -48,6 +48,7 @@
     "@tauri-apps/plugin-store": "^2.2",
     "@tauri-apps/plugin-updater": "2.14.1",
     "better-auth": "1.7.25",
+    "diff": "9.0.0",
     "framer-motion": "^11.18",
     "i18next": "26.3.4",
     "lucide-react": "^0.460",

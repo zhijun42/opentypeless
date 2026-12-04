@@ -1,6 +1,85 @@
 use crate::storage;
 use tauri::Manager;
 
+fn ensure_revision_window<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+) -> Result<(), String> {
+    ensure_history_change_window(window.label())?;
+    crate::update_install_request::ensure_local_window(window)
+        .map_err(|_| "Transcript revisions require local application content".to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn get_transcript_revision<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: tauri::State<'_, storage::HistoryStore>,
+    id: i64,
+) -> Result<Option<storage::TranscriptRevision>, String> {
+    ensure_revision_window(&window)?;
+    state
+        .read_transcript_revision(id)
+        .map_err(|_| "Revision unavailable".into())
+}
+
+#[tauri::command]
+pub(crate) async fn get_transcript_revisions<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: tauri::State<'_, storage::HistoryStore>,
+    ids: Vec<i64>,
+) -> Result<std::collections::BTreeMap<i64, storage::TranscriptRevision>, String> {
+    ensure_revision_window(&window)?;
+    state
+        .transcript_revisions(&ids)
+        .map_err(|_| "Revisions unavailable".into())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub(crate) enum TranscriptRevisionUpdate {
+    Save { text: String },
+    Confirm,
+    Delete,
+}
+
+#[tauri::command]
+pub(crate) async fn update_transcript_revision<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: tauri::State<'_, storage::HistoryStore>,
+    id: i64,
+    update: TranscriptRevisionUpdate,
+) -> Result<Option<storage::TranscriptRevision>, String> {
+    ensure_revision_window(&window)?;
+    let result = match update {
+        TranscriptRevisionUpdate::Save { text } => {
+            if text.trim().is_empty() || text.encode_utf16().count() > storage::MAX_TEXT_UTF16 {
+                return Err("Revision is empty or too long".into());
+            }
+            state.save_transcript_revision(&text, "manual", [(id, Some(text.as_str()))], true)
+        }
+        TranscriptRevisionUpdate::Confirm => state.confirm_transcript_revision(id),
+        TranscriptRevisionUpdate::Delete => state.delete_transcript_revision(id),
+    };
+    if !result.map_err(|_| "Revision could not be updated")? {
+        return Err("Revision or History entry unavailable".into());
+    }
+    use tauri::Emitter;
+    let _ = window.emit("history:changed", ());
+    state
+        .read_transcript_revision(id)
+        .map_err(|_| "Revision unavailable".into())
+}
+
+#[tauri::command]
+pub(crate) async fn list_recurring_transcript_revisions<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: tauri::State<'_, storage::HistoryStore>,
+) -> Result<Vec<storage::RecurringRevision>, String> {
+    ensure_revision_window(&window)?;
+    state
+        .recurring_transcript_revisions()
+        .map_err(|_| "Corrections unavailable".into())
+}
+
 #[tauri::command]
 pub(crate) async fn read_saved_ask_answer<R: tauri::Runtime>(
     window: tauri::WebviewWindow<R>,

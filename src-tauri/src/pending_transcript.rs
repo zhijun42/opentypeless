@@ -10,6 +10,8 @@ use tauri::{AppHandle, Emitter, Manager, Window};
 struct Transcript {
     id: u64,
     text: String,
+    #[serde(skip)]
+    history_id: Option<i64>,
 }
 
 #[derive(Default)]
@@ -36,7 +38,7 @@ fn show(app: &AppHandle, transcript: Option<&Transcript>) {
     crate::escape_cancel::on_pending_transcript_changed(app, transcript.is_some());
 }
 
-pub(crate) fn queue(app: &AppHandle, text: &str) {
+pub(crate) fn queue(app: &AppHandle, text: &str, history_id: Option<i64>) {
     if !cfg!(target_os = "macos") || text.trim().is_empty() {
         return;
     }
@@ -45,6 +47,7 @@ pub(crate) fn queue(app: &AppHandle, text: &str) {
     let transcript = Transcript {
         id: state.next_id,
         text: text.to_owned(),
+        history_id,
     };
     if state.queue.is_empty() {
         show(app, Some(&transcript));
@@ -123,7 +126,11 @@ async fn retry(app: AppHandle, item: Transcript) {
         .inner()
         .clone();
     let active_id = item.id;
+    let mut revision_target = None;
     let result = if let Some(target) = detector.capture_current_output_target() {
+        if item.history_id.is_some() {
+            revision_target = crate::transcript_revisions::CaptureTarget::from_output(&target);
+        }
         let strategy = output::strategy_for_target(InsertionStrategy::Keyboard, &target);
         let guard = Arc::new(move || {
             let current = state()
@@ -175,8 +182,13 @@ async fn retry(app: AppHandle, item: Transcript) {
         Some(result) if result.status == InsertStatus::Inserted => {
             state.queue.pop_front();
             show(&app, state.queue.front().map(|(_, item)| item));
+            drop(state);
+            if let (Some(id), Some(target)) = (item.history_id, revision_target) {
+                crate::transcript_revisions::register(&app, id, &item.text, target);
+            }
         }
         Some(result) if result.status == InsertStatus::PartiallyInserted => {
+            current.history_id = None;
             current.text = current.text.chars().skip(result.chars_inserted).collect();
             show(&app, Some(current));
         }

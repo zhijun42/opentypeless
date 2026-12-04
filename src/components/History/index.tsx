@@ -9,6 +9,7 @@ import {
   HardDrive,
   Lock,
   MoreHorizontal,
+  PencilLine,
   Replace,
   RotateCw,
   Search,
@@ -23,6 +24,7 @@ import {
   exportHistoryAudio,
   retryHistoryTranscription,
   getCorrectionRules,
+  getTranscriptRevisions,
   pruneHistoryRetention,
   searchHistoryPage,
 } from '../../lib/tauri'
@@ -39,6 +41,8 @@ import { historyOutputDetailKey } from './historyOutputDetail'
 import { HistoryFeedbackDialog } from './HistoryFeedbackDialog'
 import { HistoryRetryDialog } from './HistoryRetryDialog'
 import { SavedAskAnswerDialog } from './SavedAskAnswerDialog'
+import { RecurringRevisionsDialog, TranscriptRevisionDialog } from './TranscriptRevisionDialog'
+import { TranscriptRevisionDiff } from './TranscriptRevisionDiff'
 import { readSavedAskAnswer, type SavedAskAnswer } from '../../lib/savedAskAnswer'
 import { enqueueConfigSave, useAutoSaveConfig } from '../Settings/shared/useAutoSaveConfig'
 
@@ -65,6 +69,9 @@ export function History() {
   useAutoSaveConfig()
   const [retryEntry, setRetryEntry] = useState<HistoryEntry | null>(null)
   const [feedbackEntry, setFeedbackEntry] = useState<HistoryEntry | null>(null)
+  const [revisionEntry, setRevisionEntry] = useState<HistoryEntry | null>(null)
+  const [revisions, setRevisions] = useState<Awaited<ReturnType<typeof getTranscriptRevisions>>>({})
+  const [showRecurringRevisions, setShowRecurringRevisions] = useState(false)
   const history = useAppStore((s) => s.history)
   const setHistory = useAppStore((s) => s.setHistory)
   const setCorrectionRules = useAppStore((s) => s.setCorrectionRules)
@@ -98,6 +105,26 @@ export function History() {
   const historyRequest = useRef(0)
   const historyPageInFlight = useRef(false)
   const pageSize = 50
+
+  useEffect(() => {
+    const ids = (pageEntries ?? history)
+      .filter((entry) => entryMode(entry) === 'dictate')
+      .map((entry) => entry.id)
+    let current = true
+    const batches: number[][] = []
+    for (let start = 0; start < ids.length; start += pageSize)
+      batches.push(ids.slice(start, start + pageSize))
+    void Promise.all(batches.map(getTranscriptRevisions))
+      .then((pages) => {
+        if (current) setRevisions(Object.assign({}, ...pages))
+      })
+      .catch(() => {
+        if (current) setRevisions({})
+      })
+    return () => {
+      current = false
+    }
+  }, [history, pageEntries])
 
   useEffect(() => {
     const request = ++historyRequest.current
@@ -525,6 +552,13 @@ export function History() {
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="btn-outline cursor-pointer px-3 py-1.5 text-[13px]"
+          onClick={() => setShowRecurringRevisions(true)}
+        >
+          {t('revisions.recurring')}
+        </button>
         {searchOpen && (
           <input
             autoFocus
@@ -568,6 +602,7 @@ export function History() {
                 const isAsk = entryMode(entry) === 'ask'
                 const state = historyItemState(entry)
                 const hasTranscript = state === 'transcript'
+                const revision = revisions[entry.id]
                 const menuItem =
                   'flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] border-none bg-transparent px-2 text-left text-[14px] hover:bg-fill-hover disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent'
                 const revealOnHover =
@@ -584,7 +619,15 @@ export function History() {
                       {timeFormat.format(new Date(entry.created_at))}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <HistoryItemText entry={entry} />
+                      {revision ? (
+                        <TranscriptRevisionDiff
+                          before={entry.polished_text}
+                          revision={revision}
+                          onOpenDetails={() => setRevisionEntry(entry)}
+                        />
+                      ) : (
+                        <HistoryItemText entry={entry} />
+                      )}
                       {entry.output_status && outputStatusLabel(entry.output_status) && (
                         <p
                           className={`mt-1 break-words text-[11px] leading-snug ${entry.output_status === 'copied' ? 'text-text-tertiary' : 'text-warning'}`}
@@ -701,6 +744,20 @@ export function History() {
                                   {t('history.createCorrection')}
                                 </button>
                               )}
+                              {entryMode(entry) === 'dictate' && hasTranscript && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setMenuEntryId(null)
+                                    setRevisionEntry(entry)
+                                  }}
+                                  className={`${menuItem} text-text-primary`}
+                                >
+                                  <PencilLine size={14} className="text-text-secondary" />
+                                  {t('revisions.title')}
+                                </button>
+                              )}
                               {hasTranscript && (
                                 <button
                                   type="button"
@@ -776,6 +833,12 @@ export function History() {
         ))
       )}
 
+      {revisionEntry && (
+        <TranscriptRevisionDialog entry={revisionEntry} onClose={() => setRevisionEntry(null)} />
+      )}
+      {showRecurringRevisions && (
+        <RecurringRevisionsDialog onClose={() => setShowRecurringRevisions(false)} />
+      )}
       {pendingRetention && (
         <Modal
           title={t('history.retentionConfirmTitle')}

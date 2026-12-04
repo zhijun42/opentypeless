@@ -3,6 +3,8 @@ pub(crate) mod history_sync_attempt;
 pub mod history_sync_page;
 pub mod history_sync_queue;
 pub(crate) mod history_sync_record;
+mod transcript_revisions;
+pub(crate) use transcript_revisions::{RecurringRevision, TranscriptRevision, MAX_TEXT_UTF16};
 pub mod stats;
 
 use crate::app_detector::registry::AppRegistry;
@@ -3418,6 +3420,7 @@ impl HistoryStore {
         )?;
         ensure_history_optional_columns(&conn)?;
         migrate_legacy_history_context(&conn)?;
+        transcript_revisions::initialize(&conn)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS history_audio (
                 history_id INTEGER PRIMARY KEY REFERENCES history(id) ON DELETE CASCADE,

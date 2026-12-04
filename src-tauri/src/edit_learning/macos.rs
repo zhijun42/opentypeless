@@ -34,10 +34,17 @@ extern "C" {
         attribute: CfStringRef,
         settable: *mut u8,
     ) -> AxError;
+    fn AXUIElementCopyParameterizedAttributeValue(
+        element: AxUiElementRef,
+        attribute: CfStringRef,
+        parameter: CfTypeRef,
+        value: *mut CfTypeRef,
+    ) -> AxError;
     fn AXUIElementGetPid(element: AxUiElementRef, pid: *mut i32) -> AxError;
     fn AXUIElementSetMessagingTimeout(element: AxUiElementRef, timeout: f32) -> AxError;
     fn AXValueGetTypeID() -> usize;
     fn AXValueGetValue(value: CfTypeRef, value_type: u32, data: *mut c_void) -> bool;
+    fn AXValueCreate(value_type: u32, data: *const c_void) -> CfTypeRef;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -45,6 +52,10 @@ extern "C" {
     fn CFRelease(cf: CfTypeRef);
     fn CFGetTypeID(cf: CfTypeRef) -> usize;
     fn CFStringGetTypeID() -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFNumberGetValue(value: CfTypeRef, number_type: isize, data: *mut c_void) -> u8;
+    fn CFURLGetTypeID() -> usize;
+    fn CFURLGetString(value: CfTypeRef) -> CfStringRef;
     fn CFHash(cf: CfTypeRef) -> usize;
     fn CFStringGetLength(string: CfStringRef) -> isize;
     fn CFStringGetCharacters(string: CfStringRef, range: CfRange, buffer: *mut u16);
@@ -98,17 +109,21 @@ fn copy_attribute(element: AxUiElementRef, name: &str) -> Option<Owned> {
 }
 
 fn string_value(value: &Owned) -> Option<String> {
+    read_cf_string(value.as_ptr())
+}
+
+fn read_cf_string(value: CfStringRef) -> Option<String> {
     unsafe {
-        if CFGetTypeID(value.as_ptr()) != CFStringGetTypeID() {
+        if value.is_null() || CFGetTypeID(value) != CFStringGetTypeID() {
             return None;
         }
-        let length = CFStringGetLength(value.as_ptr());
+        let length = CFStringGetLength(value);
         if !(0..=MAX_FIELD_UTF16).contains(&length) {
             return None;
         }
         let mut buffer = vec![0u16; length as usize];
         CFStringGetCharacters(
-            value.as_ptr(),
+            value,
             CfRange {
                 location: 0,
                 length,
@@ -291,19 +306,188 @@ pub(crate) fn focused_field_has_selected_range(identity: u64) -> bool {
     if unsafe { CFHash(focused.as_ptr()) } as u64 != identity {
         return true;
     }
-    let Some(value) = copy_attribute(focused.as_ptr(), "AXSelectedTextRange") else {
-        return false;
-    };
+    selected_range(&focused).is_some_and(|range| range.length > 0)
+}
+
+fn selected_range(field: &Owned) -> Option<CfRange> {
+    let value = copy_attribute(field.as_ptr(), "AXSelectedTextRange")?;
     if unsafe { CFGetTypeID(value.as_ptr()) != AXValueGetTypeID() } {
-        return false;
+        return None;
     }
     let mut range = CfRange {
         location: 0,
         length: 0,
     };
     // kAXValueCFRangeType = 4. Reading the range avoids fetching any selected text.
-    (unsafe { AXValueGetValue(value.as_ptr(), 4, (&mut range as *mut CfRange).cast()) })
-        && range.length > 0
+    (unsafe { AXValueGetValue(value.as_ptr(), 4, (&mut range as *mut CfRange).cast()) }
+        && range.location >= 0
+        && range.length >= 0)
+        .then_some(range)
+}
+
+pub(crate) struct RevisionField {
+    element: Owned,
+    pub window: usize,
+    pub identity: u64,
+    pub multiline: bool,
+}
+
+pub(crate) fn focused_revision_context(pid: i32) -> Option<(usize, Option<RevisionField>)> {
+    if !crate::pipeline::is_accessibility_trusted() {
+        return None;
+    }
+    let system = Owned::new(unsafe { AXUIElementCreateSystemWide() })?;
+    unsafe { AXUIElementSetMessagingTimeout(system.as_ptr(), 0.08) };
+    let application = copy_attribute(system.as_ptr(), "AXFocusedApplication")?;
+    let mut focused_pid = 0;
+    if unsafe { AXUIElementGetPid(application.as_ptr(), &mut focused_pid) } != AX_SUCCESS
+        || focused_pid != pid
+    {
+        return None;
+    }
+    let window = copy_attribute(application.as_ptr(), "AXFocusedWindow")?;
+    let window = unsafe { CFHash(window.as_ptr()) };
+    Some((window, revision_field_in_window(&system, pid, window)))
+}
+
+fn revision_field_in_window(system: &Owned, pid: i32, window: usize) -> Option<RevisionField> {
+    let element = copy_attribute(system.as_ptr(), "AXFocusedUIElement")?;
+    let mut element_pid = 0;
+    if unsafe { AXUIElementGetPid(element.as_ptr(), &mut element_pid) } != AX_SUCCESS
+        || element_pid != pid
+    {
+        return None;
+    }
+    if unsafe { AXUIElementSetMessagingTimeout(element.as_ptr(), 0.08) } != AX_SUCCESS {
+        return None;
+    }
+    let role = copy_string(element.as_ptr(), "AXRole");
+    let subrole = copy_optional_subrole(element.as_ptr()).ok()?;
+    if !allows_learning_role(role.as_deref(), subrole.as_deref()) {
+        return None;
+    }
+    Some(RevisionField {
+        window,
+        identity: unsafe { CFHash(element.as_ptr()) } as u64,
+        multiline: role.as_deref() == Some("AXTextArea"),
+        element,
+    })
+}
+
+impl RevisionField {
+    pub(crate) fn composer(&self) -> Option<String> {
+        let name = cf_string("AXValue")?;
+        let mut value = std::ptr::null();
+        let status = unsafe {
+            AXUIElementCopyAttributeValue(self.element.as_ptr(), name.as_ptr(), &mut value)
+        };
+        let value = Owned::new(value);
+        match status {
+            AX_SUCCESS => value
+                .as_ref()
+                .and_then(string_value)
+                .or_else(|| self.composer_range()),
+            -25212 => self.composer_range().or_else(|| Some(String::new())),
+            -25205 => self.composer_range(),
+            _ => None,
+        }
+    }
+
+    fn composer_range(&self) -> Option<String> {
+        let length = self.character_count()?;
+        (length <= MAX_FIELD_UTF16 as usize).then_some(())?;
+        if length == 0 {
+            return Some(String::new());
+        }
+        self.string_for_range(0, length)
+    }
+
+    pub(crate) fn is_codex_web_content(&self) -> bool {
+        // The Codex renderer lives in a local WebArea inside the desktop app, which also hosts ChatGPT.
+        let mut parent = copy_attribute(self.element.as_ptr(), "AXParent");
+        for _ in 0..16 {
+            let Some(node) = parent else { return false };
+            match copy_string(node.as_ptr(), "AXRole").as_deref() {
+                Some("AXWebArea") => {
+                    let url = copy_attribute(node.as_ptr(), "AXURL");
+                    return url
+                        .as_ref()
+                        .and_then(|url| unsafe {
+                            if CFGetTypeID(url.as_ptr()) == CFURLGetTypeID() {
+                                read_cf_string(CFURLGetString(url.as_ptr()))
+                            } else {
+                                string_value(url)
+                            }
+                        })
+                        .is_some_and(|url| url.starts_with("app://-/"));
+                }
+                Some("AXWindow") => return false,
+                _ => parent = copy_attribute(node.as_ptr(), "AXParent"),
+            }
+        }
+        false
+    }
+
+    pub(crate) fn caret(&self) -> Option<usize> {
+        let selection = selected_range(&self.element)?;
+        (selection.length == 0).then_some(selection.location as usize)
+    }
+
+    pub(crate) fn selected_fragment(&self) -> Option<String> {
+        if !(1..=2_048).contains(&selected_range(&self.element)?.length) {
+            return None;
+        }
+        let text = copy_string(self.element.as_ptr(), "AXSelectedText")?;
+        (!text.trim().is_empty() && text.encode_utf16().count() <= 2_048).then_some(text)
+    }
+
+    pub(crate) fn near_caret(&self, before: usize, after: usize) -> Option<(String, usize)> {
+        let caret = self.caret()?;
+        let length = self.character_count()?;
+        if caret > length {
+            return None;
+        }
+        let start = caret.saturating_sub(before);
+        let end = caret.saturating_add(after).min(length);
+        Some((self.string_for_range(start, end - start)?, caret - start))
+    }
+
+    fn character_count(&self) -> Option<usize> {
+        let count = copy_attribute(self.element.as_ptr(), "AXNumberOfCharacters")?;
+        let mut length: i64 = 0;
+        unsafe {
+            if CFGetTypeID(count.as_ptr()) != CFNumberGetTypeID()
+                || CFNumberGetValue(count.as_ptr(), 4, (&mut length as *mut i64).cast()) == 0
+            {
+                return None;
+            }
+        }
+        usize::try_from(length).ok()
+    }
+
+    fn string_for_range(&self, start: usize, length: usize) -> Option<String> {
+        let name = cf_string("AXStringForRange")?;
+        let range = CfRange {
+            location: start as isize,
+            length: length as isize,
+        };
+        let parameter = Owned::new(unsafe { AXValueCreate(4, (&range as *const CfRange).cast()) })?;
+        let mut value = std::ptr::null();
+        let status = unsafe {
+            AXUIElementCopyParameterizedAttributeValue(
+                self.element.as_ptr(),
+                name.as_ptr(),
+                parameter.as_ptr(),
+                &mut value,
+            )
+        };
+        let value = Owned::new(value);
+        if status != AX_SUCCESS {
+            return None;
+        }
+        let text = string_value(&value?)?;
+        (text.encode_utf16().count() == length).then_some(text)
+    }
 }
 
 fn selection_attribute_allows_copy(status: AxError) -> Result<bool, ()> {
@@ -379,7 +563,7 @@ mod tests {
             .split("pub(crate) fn focused_field_identity(")
             .nth(1)
             .unwrap()
-            .split("fn selection_attribute_allows_copy(")
+            .split("pub(crate) fn focused_field_has_selected_range(")
             .next()
             .unwrap();
         assert!(!identity.contains("is_settable("));

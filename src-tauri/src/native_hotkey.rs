@@ -828,6 +828,13 @@ fn dispatch_native_combo_edge(
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) use platform::{
+    CFMachPortCreateRunLoopSource, CFRelease, CFRunLoopAddSource, CFRunLoopGetCurrent,
+    CGEventGetFlags, CGEventGetIntegerValueField, CGEventTapEnable, CfMachPortRef, CfRunLoopRef,
+    CfRunLoopSourceRef, CfStringRef, CgEventTapCallBack,
+};
+
+#[cfg(target_os = "macos")]
 mod platform {
     use super::{
         activate_pending_base, dispatch_native_base_edge, dispatch_native_combo_edge,
@@ -851,22 +858,22 @@ mod platform {
     type CgEventTapOptions = u32;
     type CgEventField = u32;
     type CgEventFlags = u64;
-    type CfStringRef = *const c_void;
+    pub(crate) type CfStringRef = *const c_void;
     type CfAllocatorRef = *const c_void;
 
     use crate::output::event_identity::CgEventRef;
 
     #[repr(C)]
-    struct OpaqueCfMachPort(c_void);
-    type CfMachPortRef = *mut OpaqueCfMachPort;
+    pub(crate) struct OpaqueCfMachPort(c_void);
+    pub(crate) type CfMachPortRef = *mut OpaqueCfMachPort;
 
     #[repr(C)]
-    struct OpaqueCfRunLoop(c_void);
-    type CfRunLoopRef = *mut OpaqueCfRunLoop;
+    pub(crate) struct OpaqueCfRunLoop(c_void);
+    pub(crate) type CfRunLoopRef = *mut OpaqueCfRunLoop;
 
     #[repr(C)]
-    struct OpaqueCfRunLoopSource(c_void);
-    type CfRunLoopSourceRef = *mut OpaqueCfRunLoopSource;
+    pub(crate) struct OpaqueCfRunLoopSource(c_void);
+    pub(crate) type CfRunLoopSourceRef = *mut OpaqueCfRunLoopSource;
 
     const SESSION_EVENT_TAP: CgEventTapLocation = 1;
     const HEAD_INSERT: CgEventTapPlacement = 0;
@@ -884,7 +891,7 @@ mod platform {
     const FN_KEYCODE: i64 = 63;
     const LEFT_SHIFT_KEYCODE: i64 = 56;
 
-    type CgEventTapCallBack = extern "C" fn(
+    pub(crate) type CgEventTapCallBack = extern "C" fn(
         proxy: *mut c_void,
         event_type: CgEventType,
         event: CgEventRef,
@@ -901,10 +908,10 @@ mod platform {
             callback: CgEventTapCallBack,
             user_info: *mut c_void,
         ) -> CfMachPortRef;
-        fn CGEventTapEnable(tap: CfMachPortRef, enable: bool);
+        pub(crate) fn CGEventTapEnable(tap: CfMachPortRef, enable: bool);
         fn CGEventTapIsEnabled(tap: CfMachPortRef) -> bool;
-        fn CGEventGetIntegerValueField(event: CgEventRef, field: CgEventField) -> i64;
-        fn CGEventGetFlags(event: CgEventRef) -> CgEventFlags;
+        pub(crate) fn CGEventGetIntegerValueField(event: CgEventRef, field: CgEventField) -> i64;
+        pub(crate) fn CGEventGetFlags(event: CgEventRef) -> CgEventFlags;
         fn CGEventSourceFlagsState(state_id: i32) -> CgEventFlags;
         fn CGPreflightListenEventAccess() -> bool;
         fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
@@ -912,16 +919,20 @@ mod platform {
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
-        fn CFMachPortCreateRunLoopSource(
+        pub(crate) fn CFMachPortCreateRunLoopSource(
             allocator: CfAllocatorRef,
             port: CfMachPortRef,
             order: isize,
         ) -> CfRunLoopSourceRef;
-        fn CFRunLoopGetCurrent() -> CfRunLoopRef;
-        fn CFRunLoopAddSource(rl: CfRunLoopRef, source: CfRunLoopSourceRef, mode: CfStringRef);
+        pub(crate) fn CFRunLoopGetCurrent() -> CfRunLoopRef;
+        pub(crate) fn CFRunLoopAddSource(
+            rl: CfRunLoopRef,
+            source: CfRunLoopSourceRef,
+            mode: CfStringRef,
+        );
         fn CFRunLoopRun();
         fn CFRunLoopStop(rl: CfRunLoopRef);
-        fn CFRelease(cf: *const c_void);
+        pub(crate) fn CFRelease(cf: *const c_void);
         static kCFRunLoopCommonModes: CfStringRef;
     }
 
