@@ -1026,12 +1026,11 @@ fn build_system_diagnostics_report(
     }
 }
 
-fn probe_microphone_input() -> ProbeResult {
-    use cpal::traits::{DeviceTrait, HostTrait};
+fn probe_microphone_input(preferred: &str) -> ProbeResult {
+    use cpal::traits::DeviceTrait;
 
-    let host = cpal::default_host();
-    let Some(device) = host.default_input_device() else {
-        return ProbeResult::err("No default microphone input was found");
+    let Some((device, _)) = crate::audio::devices::select_input_device(Some(preferred)) else {
+        return ProbeResult::err("No microphone input was found");
     };
 
     match device.default_input_config() {
@@ -1174,7 +1173,7 @@ pub async fn get_system_diagnostics(
         caps,
         hotkey_status,
         accessibility_trusted,
-        probe_microphone_input(),
+        probe_microphone_input(&config.microphone_device),
         probe_clipboard_write_restore(),
         &checked_at,
     ))

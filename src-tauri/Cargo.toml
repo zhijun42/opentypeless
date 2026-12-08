@@ -71,6 +71,8 @@ windows-sys = { version = "0.59", features = [
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 block2 = "0.5"
 objc2 = { version = "0.5", features = ["exception"] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["AudioHardware", "objc2-core-audio-types"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFString"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"

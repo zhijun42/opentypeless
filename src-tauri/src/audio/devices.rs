@@ -1,5 +1,8 @@
 use cpal::traits::{DeviceTrait, HostTrait};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 /// An input device the user can pick for dictation.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,16 +30,37 @@ fn device_name(device: &cpal::Device) -> Option<String> {
         .map(|description| description.name().to_string())
 }
 
+fn input_devices(host: &cpal::Host) -> impl Iterator<Item = cpal::Device> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::input_devices(host).map(|(device, _)| device)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        host.input_devices().into_iter().flatten()
+    }
+}
+
+fn default_input_device(host: &cpal::Host) -> Option<cpal::Device> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::default_input_device(host)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        host.default_input_device()
+    }
+}
+
 /// Lists available input devices with the system default first.
 pub fn list_input_devices() -> Vec<InputDeviceInfo> {
     let host = cpal::default_host();
-    let default_name = host.default_input_device().as_ref().and_then(device_name);
-    let Ok(devices) = host.input_devices() else {
-        return Vec::new();
-    };
+    let default_name = default_input_device(&host).as_ref().and_then(device_name);
 
     let mut seen = std::collections::HashSet::new();
-    let mut listed: Vec<InputDeviceInfo> = devices
+    let mut listed: Vec<InputDeviceInfo> = input_devices(&host)
         .filter_map(|device| {
             let description = device.description().ok()?;
             let name = description.name().to_string();
@@ -61,11 +85,15 @@ pub(crate) fn select_input_device(preferred: Option<&str>) -> Option<(cpal::Devi
     select_with_fallback(
         preferred,
         |preferred| {
-            host.input_devices().ok().and_then(|mut devices| {
-                devices.find(|device| device_name(device).as_deref() == Some(preferred))
-            })
+            #[cfg(target_os = "macos")]
+            if let Some(device) = macos::system_input_device(&host)
+                .filter(|device| device_name(device).as_deref() == Some(preferred))
+            {
+                return Some(device);
+            }
+            input_devices(&host).find(|device| device_name(device).as_deref() == Some(preferred))
         },
-        || host.default_input_device(),
+        || default_input_device(&host),
     )
 }
 
@@ -79,7 +107,9 @@ fn select_with_fallback<Device>(
         if let Some(device) = find_preferred(preferred) {
             return Some((device, false));
         }
-        tracing::warn!("Preferred microphone '{preferred}' is unavailable; using the default");
+        tracing::warn!(
+            "Preferred microphone '{preferred}' is unavailable; trying the fallback input"
+        );
     }
     default_device().map(|device| (device, preferred.is_some()))
 }

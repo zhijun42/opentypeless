@@ -635,7 +635,7 @@ fn run_capture(
     let (device, fell_back) = super::devices::select_input_device(config.device_name.as_deref())
         .ok_or_else(|| anyhow::anyhow!("No input device available"))?;
     if fell_back {
-        tracing::info!("Selected microphone is unavailable; recording from the system default");
+        tracing::info!("Selected microphone is unavailable; recording from the fallback input");
     }
 
     let device_description = device
