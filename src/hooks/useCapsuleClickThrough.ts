@@ -67,10 +67,19 @@ export function useCapsuleClickThrough(rootRef: RefObject<HTMLElement | null>) {
             const overAction = Boolean(
               overContent && !overIdleBar && target?.closest('.capsule-round-button'),
             )
+            const notice = target?.closest('[data-capsule-alert], [data-capsule-error]')
+            const noticeButton = target?.closest('button:not(:disabled)')
+            const overNoticeAction = Boolean(
+              notice && noticeButton && notice.contains(noticeButton),
+            )
             const overDismiss = Boolean(target?.closest('[data-pending-transcript-dismiss]'))
-            await setIgnore(pending ? !overDismiss : !overContent || overIdleBar)
+            await setIgnore(
+              pending
+                ? !overDismiss
+                : !overContent || overIdleBar || Boolean(notice && !overNoticeAction),
+            )
             if (cancelled) return
-            await setCursor(overAction || overDismiss ? 'hand' : 'default')
+            await setCursor(overAction || overNoticeAction || overDismiss ? 'hand' : 'default')
           } catch {
             await setCursor('default')
             /* cursor APIs are unavailable on this platform; keep the window interactive */

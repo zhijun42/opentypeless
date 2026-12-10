@@ -71,6 +71,55 @@ describe('capsule native cursor feedback', () => {
     else Reflect.deleteProperty(document, 'elementFromPoint')
   })
 
+  it.each(['data-capsule-alert', 'data-capsule-error'])(
+    'lets %s text and disabled buttons pass through while accepting Undo',
+    async (marker) => {
+      vi.useFakeTimers()
+      const root = document.createElement('div')
+      const notice = document.createElement('div')
+      notice.setAttribute(marker, '')
+      const text = document.createElement('span')
+      const undo = document.createElement('button')
+      const icon = document.createElement('span')
+      undo.append(icon)
+      notice.append(text, undo)
+      root.append(notice)
+      const hit = vi.fn().mockReturnValue(text)
+      const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+      Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit })
+      const { unmount } = renderHook(() => useCapsuleClickThrough({ current: root }))
+      try {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100)
+        })
+        expect(native.invoke).toHaveBeenLastCalledWith('set_capsule_click_through', {
+          ignore: true,
+        })
+
+        hit.mockReturnValue(icon)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100)
+        })
+        expect(native.invoke).toHaveBeenLastCalledWith('set_capsule_click_through', {
+          ignore: false,
+        })
+        expect(native.setCursorIcon).toHaveBeenLastCalledWith('hand')
+
+        undo.disabled = true
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100)
+        })
+        expect(native.invoke).toHaveBeenLastCalledWith('set_capsule_click_through', {
+          ignore: true,
+        })
+      } finally {
+        unmount()
+        if (previous) Object.defineProperty(document, 'elementFromPoint', previous)
+        else Reflect.deleteProperty(document, 'elementFromPoint')
+      }
+    },
+  )
+
   it('retries click-through until the native window accepts it', async () => {
     vi.useFakeTimers()
     native.cursorPosition.mockResolvedValue({ x: -1, y: -1 })

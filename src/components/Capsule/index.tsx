@@ -194,6 +194,8 @@ export function Capsule() {
       style={{ background: 'transparent' }}
       onContextMenu={(event) => {
         event.preventDefault()
+        if (!(event.target instanceof Element && event.target.closest('[data-capsule-view]')))
+          return
         void showCapsuleContextMenu(t).catch(() => console.error('Could not open capsule menu'))
       }}
     >

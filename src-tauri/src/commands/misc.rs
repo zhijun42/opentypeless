@@ -15,6 +15,27 @@ use tauri::Manager;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 #[tauri::command]
+pub async fn set_capsule_panel_visible<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    visible: bool,
+) -> Result<(), String> {
+    if window.label() != "capsule" {
+        return Err("This action is only available from the capsule".into());
+    }
+
+    #[cfg(target_os = "macos")]
+    return crate::capsule_panel::set_visible(window, visible).await;
+
+    #[cfg(not(target_os = "macos"))]
+    if visible {
+        window.show()
+    } else {
+        window.hide()
+    }
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn set_capsule_click_through<R: tauri::Runtime>(
     window: tauri::WebviewWindow<R>,
     ignore: bool,

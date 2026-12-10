@@ -28,7 +28,10 @@ const windowApiMocks = vi.hoisted(() => ({
   scaleFactor: vi.fn(),
   show: vi.fn(),
   hide: vi.fn(),
+  invoke: vi.fn(),
 }))
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: windowApiMocks.invoke }))
 
 vi.mock('@tauri-apps/api/window', () => {
   class LogicalSize {
@@ -386,10 +389,34 @@ describe('useCapsuleResize async updates', () => {
     windowApiMocks.scaleFactor.mockReset().mockResolvedValue(1)
     windowApiMocks.show.mockReset().mockResolvedValue(undefined)
     windowApiMocks.hide.mockReset().mockResolvedValue(undefined)
+    windowApiMocks.invoke.mockReset().mockResolvedValue(undefined)
   })
 
   afterEach(() => {
     cleanup()
+  })
+
+  it('shows and hides notices through the nonactivating panel on macOS', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    try {
+      const { unmount } = render(createElement(HookHarness))
+      await waitFor(() =>
+        expect(windowApiMocks.invoke).toHaveBeenCalledWith('set_capsule_panel_visible', {
+          visible: false,
+        }),
+      )
+      act(() => useAppStore.setState({ pipelineError: 'Synthetic output error' }))
+      await waitFor(() =>
+        expect(windowApiMocks.invoke).toHaveBeenCalledWith('set_capsule_panel_visible', {
+          visible: true,
+        }),
+      )
+      expect(windowApiMocks.show).not.toHaveBeenCalled()
+      expect(windowApiMocks.setFocusable).not.toHaveBeenCalled()
+      unmount()
+    } finally {
+      platform.mockRestore()
+    }
   })
 
   it.each(['preparing', 'recording', 'idle'] as const)(

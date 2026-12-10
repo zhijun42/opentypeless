@@ -284,6 +284,11 @@ describe('native Tauri distribution notices', () => {
     )
     expect(packages.length).toBeGreaterThan(0)
     for (const identifier of packages) {
+      if (identifier.startsWith('tauri-nspanel ')) {
+        const panelNotice = notices.split(`## ${identifier}\n`)[1]?.split('\n## ')[0] ?? ''
+        expect(panelNotice).toContain('Copyright (c) 2023 - Present Victor Aremu')
+        continue
+      }
       expect(section).toContain(`- ${identifier}\n`)
     }
     expect(section).toContain('9319e539f34237035cb4693bed9246660bc0a926')

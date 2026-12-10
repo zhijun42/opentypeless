@@ -431,6 +431,25 @@ describe('Capsule bar views', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it.each(['notice', 'error'] as const)('keeps %s clicks out of the dashboard menu', (kind) => {
+    if (kind === 'notice') {
+      useCapsuleAlertStore.getState().show('dictionary_auto_added', 'SampleWord', 12)
+    } else {
+      useAppStore.setState({ pipelineError: 'Synthetic output error' })
+    }
+    const { container } = render(<Capsule />)
+    const surface = container.querySelector(
+      kind === 'notice' ? '[data-capsule-alert]' : '[data-capsule-error]',
+    )!
+    expect(surface).toBeInTheDocument()
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    fireEvent(surface, event)
+    fireEvent.click(surface)
+    expect(event.defaultPrevented).toBe(true)
+    expect(showCapsuleContextMenu).not.toHaveBeenCalled()
+    expect(openCapsuleSettings).not.toHaveBeenCalled()
+  })
+
   it('shows the recording waveform while the microphone warms up', () => {
     useAppStore.setState({ pipelineState: 'preparing' })
     const { container } = render(<Capsule />)

@@ -43,6 +43,7 @@
         "skipTaskbar": true,
         "focus": false,
         "focusable": false,
+        "acceptFirstMouse": true,
         "visible": false,
         "visibleOnAllWorkspaces": true,
         "url": "index.html#capsule"

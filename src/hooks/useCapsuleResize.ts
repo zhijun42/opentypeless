@@ -1,5 +1,11 @@
 import { useEffect, useRef } from 'react'
-import { isWindowsPlatform, useAppStore, type PipelineState } from '../stores/appStore'
+import { invoke } from '@tauri-apps/api/core'
+import {
+  isMacPlatform,
+  isWindowsPlatform,
+  useAppStore,
+  type PipelineState,
+} from '../stores/appStore'
 import { useCapsuleAlertStore } from '../stores/capsuleAlertStore'
 
 interface CapsuleSize {
@@ -229,6 +235,14 @@ export function useCapsuleResize() {
               if (!isCurrent()) return
 
               const win = getCurrentWindow()
+              const nativePanel = isMacPlatform()
+              const setVisible = (visible: boolean) =>
+                (nativePanel
+                  ? invoke('set_capsule_panel_visible', { visible })
+                  : visible
+                    ? win.show()
+                    : win.hide()
+                ).catch(() => {})
               const anchorMonitor = async () => {
                 try {
                   const cursor = await cursorPosition()
@@ -256,7 +270,8 @@ export function useCapsuleResize() {
                 return primaryMonitor().catch(() => null)
               }
               if (!isCurrent()) return
-              await win.setFocusable(getCapsuleFocusable()).catch(() => {})
+              // The native panel class owns key-window behavior after conversion.
+              if (!nativePanel) await win.setFocusable(getCapsuleFocusable()).catch(() => {})
               if (!isCurrent()) return
 
               if (!initialized.current) {
@@ -295,11 +310,7 @@ export function useCapsuleResize() {
                 }
 
                 if (!isCurrent()) return
-                if (isLatest() && shouldShow) {
-                  await win.show().catch(() => {})
-                } else if (isLatest()) {
-                  await win.hide().catch(() => {})
-                }
+                if (isLatest()) await setVisible(shouldShow)
                 if (!isCurrent()) return
 
                 initialized.current = true
@@ -420,9 +431,9 @@ export function useCapsuleResize() {
 
               if (!isCurrent()) return
               if (shouldShow) {
-                await win.show().catch(() => {})
+                await setVisible(true)
               } else {
-                await win.hide().catch(() => {})
+                await setVisible(false)
               }
               if (!isCurrent()) return
             })

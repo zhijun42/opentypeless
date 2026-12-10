@@ -2,6 +2,8 @@ pub mod app_detector;
 mod ask_stop_request;
 mod ask_window_focus;
 pub mod audio;
+#[cfg(target_os = "macos")]
+mod capsule_panel;
 pub mod cloud_request;
 pub mod commands;
 pub mod credentials;
@@ -2064,6 +2066,9 @@ pub fn run() {
             Mutex::new(uuid::Uuid::new_v4().to_string()),
         ));
 
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
+
     builder
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -2088,6 +2093,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            capsule_panel::configure(app.handle())?;
+
             // Open devtools only when the "devtools" feature is explicitly enabled
             #[cfg(feature = "devtools")]
             {
@@ -2472,6 +2480,7 @@ pub fn run() {
             commands::misc::check_accessibility_permission,
             commands::misc::quit_from_capsule,
             commands::misc::set_capsule_click_through,
+            commands::misc::set_capsule_panel_visible,
             commands::misc::request_accessibility_permission,
             commands::misc::request_browser_access,
             commands::config::get_config,

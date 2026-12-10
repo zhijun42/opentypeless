@@ -69,6 +69,7 @@ windows-sys = { version = "0.59", features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+tauri-nspanel = "=2.1.1"
 block2 = "0.5"
 objc2 = { version = "0.5", features = ["exception"] }
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["AudioHardware", "objc2-core-audio-types"] }
